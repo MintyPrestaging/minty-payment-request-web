@@ -1,15 +1,13 @@
-// Auto-saved drafts (owner's decisions doc L1, 2026-11-20): Add Payment keeps what is typed - and
-// the file picked - in this browser 2 seconds after the last change (localStorage, the file in
-// IndexedDB), and puts it back at once when it opens again - no notice, nothing to pick (the
-// user, 2026-11-24). Only Save as Draft or Confirm writes the request, and that clears the copy.
+// No auto-save in Payment Request (the user, 2026-12-14): nothing typed in Add Payment is kept in
+// this browser, so after a reload Add Payment opens blank - the journey checked live on 12 Dec,
+// where 4,321 came back. A copy kept before then is removed on the next page load
+// (components/ui/RetiredDrafts.tsx). Only Save as Draft writes a draft.
 //
 // STUBBED - every `/api/v1/**` call is answered from the fixtures, so this needs `npm run dev`
-// and nothing else. A real reload in between, so the real IndexedDB store is what round-trips
-// the file. Phone first (360), then the desktop width.
+// and nothing else. Phone first (360), then the desktop width.
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { bill } from "../lib/__fixtures__/bills";
 import {
   expectNoSideScroll,
   handoff,
@@ -30,7 +28,6 @@ async function openList(page: Page, drafts: unknown[]) {
     extra: {
       "/bills/suggested-reference/": { body: { reference: "PR-E2E-18" } },
       "/bills/extract/status/": { body: { enabled: false } },
-      "/bills/draft/": { status: 201, body: bill({ id: "bill-draft-18", status: "draft" }) },
     },
   });
   page.on("request", (req) => {
@@ -47,6 +44,10 @@ async function openAddPayment(page: Page) {
   return dialog;
 }
 
+/** Every auto-saved draft key in this browser's localStorage. */
+const keptKeys = (page: Page) =>
+  page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("minty:draft:")));
+
 test.beforeEach(async () => {
   await requireNextOnly();
 });
@@ -55,42 +56,47 @@ for (const size of [
   { width: 360, height: 740 },
   { width: 1440, height: 900 },
 ]) {
-  test(`Add Payment keeps what was typed across a reload, and puts it back at once (${size.width}px)`, async ({
-    page,
-  }) => {
+  test(`Add Payment keeps nothing across a reload (${size.width}px)`, async ({ page }) => {
     await page.setViewportSize(size);
     const drafts: unknown[] = [];
     await openList(page, drafts);
 
     let dialog = await openAddPayment(page);
     await dialog.locator("#pr-description").fill("Printer paper");
-    await dialog.locator("#pr-amount").fill("1234.50");
+    await dialog.locator("#pr-amount").fill("4321");
     await dialog.locator('input[type="file"]').first().setInputFiles(PDF);
     await expect(dialog.getByRole("button", { name: "Preview invoice.pdf" })).toBeVisible();
-    // kept 2 seconds after the last change; nothing sent
+    // auto-save used to keep it 2 seconds after the last change
     await page.waitForTimeout(2500);
+    expect(await keptKeys(page)).toEqual([]);
     expect(drafts).toHaveLength(0);
 
     await page.reload();
     await page.waitForLoadState("networkidle");
     dialog = await openAddPayment(page);
 
-    await expect(dialog.locator("#pr-description")).toHaveValue("Printer paper");
-    await expect(dialog.locator("#pr-amount")).toHaveValue("1,234.50");
-    await expect(dialog.getByRole("button", { name: "Preview invoice.pdf" })).toBeVisible();
-    await expect(dialog.locator("#pr-bill-no")).toHaveValue("PR-E2E-18");
-    // nothing about the draft is drawn
-    await expect(dialog.getByText(/unsaved changes/)).toHaveCount(0);
-    await expect(dialog.getByRole("button", { name: "Restore" })).toHaveCount(0);
-    await expectNoSideScroll(page, size.width);
-    if (process.env.E2E_SHOTS)
-      await page.screenshot({ path: `${process.env.E2E_SHOTS}/prw-draft-${size.width}.png` });
-
-    await dialog.getByRole("button", { name: "Save as Draft" }).click();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    expect(drafts).toHaveLength(1);
-
-    dialog = await openAddPayment(page);
     await expect(dialog.locator("#pr-description")).toHaveValue("");
+    await expect(dialog.locator("#pr-amount")).toHaveValue("");
+    await expect(dialog.getByRole("button", { name: "Preview invoice.pdf" })).toHaveCount(0);
+    await expectNoSideScroll(page, size.width);
   });
 }
+
+test("a copy kept before 2026-12-14 is removed on the next page load", async ({ page }) => {
+  const drafts: unknown[] = [];
+  await openList(page, drafts);
+  const key = "minty:draft:1:u-old:e-old:pr.add-payment:new";
+  await page.evaluate(
+    (k) =>
+      localStorage.setItem(
+        k,
+        JSON.stringify({ v: 1, form: "pr.add-payment", record: "new", value: { amount: "4,321" } }),
+      ),
+    key,
+  );
+
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+
+  await expect.poll(() => keptKeys(page)).toEqual([]);
+});

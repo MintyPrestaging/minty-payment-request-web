@@ -108,27 +108,19 @@ WHERE id = '<id>';` plus `SELECT * FROM pettycashv3.bill_line WHERE bill_id = '<
       columns exist on `attachment` but this path never sets them, so don't expect a
       soft-deleted row to show up instead.
 
-## Auto-saved drafts ([payment-requests.md](payment-requests.md#auto-saved-drafts-owners-decisions-doc-l1-2026-11-20))
+## No auto-save ([payment-requests.md](payment-requests.md#no-auto-save-the-user-2026-12-14))
 
-- [ ] Add Payment: type a description and an amount, attach a file, wait 3 seconds, reload,
-      open Add Payment: the fields and the file are back at once, with no notice and nothing to
-      pick (the user, 2026-11-24); the suggested Payment No. stays unless one was typed. Nothing
-      was sent to the API before Save.
+- [ ] Add Payment: type a description and an amount (4321), attach a file, wait 3 seconds.
+      DevTools → Application → Local Storage: no `minty:draft:` key. Reload, open Add Payment:
+      blank, with a fresh Payment No.
 - [ ] Add Payment with something typed: the X, Escape, the backdrop and Cancel each ask "Leave
       without saving?". Go Back keeps the form as typed; Discard changes closes, and the next
-      Add Payment opens blank (2026-12-11). Untouched: they close at once. Save as Draft (the
-      real draft, in the Draft tab) and Confirm clear the copy too.
-- [ ] A request's Edit: change a field, take a file off and stage one, reload: the page opens
-      in edit mode with all three, no notice. Save Changes, or
-      Cancel → Discard changes, clears it.
-- [ ] Save the request in another tab, then reload the first one: the saved request shows, not
-      in edit mode, no notice; the draft is gone (dropped silently).
-- [ ] Easy View: a draft's inline edit is kept and put back the same way when the card opens.
-- [ ] Sign out from the sidebar and sign back in: nothing is put back anywhere. Let the session
-      expire instead (or answer a 401 with `reason: "session_expired"`): the draft is put back.
-- [ ] Another person signing in on the same browser never gets the first person's draft.
-- [ ] 360, 768 and 1440 px: the notice wraps, its two buttons are 44px and nothing scrolls
-      sideways.
+      Add Payment opens blank. Untouched: they close at once.
+- [ ] The Draft tab lists only what Save as Draft saved.
+- [ ] A request's Edit and Easy View's draft edit: change a field, reload: the request shows as
+      saved, not in edit mode.
+- [ ] A browser that kept a copy before 2026-12-14 (a `minty:draft:…:pr.add-payment:new` key):
+      after one page load the key is gone and Add Payment opens blank.
 
 ## The detail page ([payment-requests.md](payment-requests.md))
 

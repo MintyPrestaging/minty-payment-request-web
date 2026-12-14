@@ -3,7 +3,7 @@
 // In a browser they go to IndexedDB, which jsdom does not have (and setup.dom.ts deliberately
 // does not stub). The package lets a test swap its file store; ./setup.dom.ts puts this one in
 // before every test and empties it, so a test can look at what a draft kept. The real store's
-// round trip is e2e/18_auto_save_drafts.spec.ts's.
+// bill forms keep nothing since 2026-12-14; the tests use it to check that, and sign-out's sweep.
 
 type Store = {
   data: Map<string, File[]>;

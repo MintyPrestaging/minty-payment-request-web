@@ -145,7 +145,8 @@ async function endSession(): Promise<void> {
   const drafts = currentDraftScope();
   await logoutSession();
   // An explicit sign-out takes this person's auto-saved drafts with it (owner's decisions doc L1,
-  // 2026-11-20), within 500 ms; a session that merely expires (a 401) keeps them.
+  // 2026-11-20), within 500 ms. The bill forms keep none since 2026-12-14; this removes copies
+  // kept before then.
   if (drafts) await clearDraftsForUser(drafts.userId);
   clearAuth();
   try {

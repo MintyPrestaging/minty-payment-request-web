@@ -5,7 +5,7 @@
 // sends only what CHANGED (buildBillUpdatePayload), and view-only access takes every write
 // control away rather than leaving one that 403s.
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -16,7 +16,7 @@ import { audit, bill, billAttachment, payment } from "@/lib/__fixtures__/bills";
 import { SUPPLIERS } from "@/lib/__fixtures__/contacts";
 import { moduleTokenClaims, unsignedToken } from "@/lib/__fixtures__/tokens";
 import { setAuth } from "@/lib/auth";
-import { draftFiles, keptDrafts } from "@/test/draftFiles";
+import { keptDrafts } from "@/test/draftFiles";
 
 const ENTITY_ID = "360812e1-9f3a-4c21-8e5b-1a2b3c4d5e6f";
 const ENTITY_NAME = "Olive & Vine";
@@ -1083,193 +1083,37 @@ describe("submitting only once the files are in", () => {
   });
 });
 
-// Auto-saved drafts (owner's decisions doc L1, 2026-11-20): an edit is kept in this browser 2 s
-// after the last change, against the request's `updated_at`, and put back at once when the page
-// opens again - no notice, nothing to pick (the user, 2026-11-24); a stale one is dropped
-// silently. Only Save Changes writes the request.
-describe("the auto-saved draft of an edit", () => {
+// No auto-save (the user, 2026-12-14; replaces the owner's decisions doc L1 of 2026-11-20 here):
+// an edit left open is not kept in this browser. Opening the request again shows it as saved.
+describe("an edit left open is not kept", () => {
   const DESCRIPTION = "Corporate stationery and printer supplies";
-  const DRAFT_KEY = `minty:draft:1:${moduleTokenClaims().user_id}:${ENTITY_ID}:pr.bill-edit:${BILL_ID}`;
-  /** Nothing about the draft is drawn: no notice, no Restore, Discard or Show what I typed. */
-  const noNotice = () => {
-    expect(screen.queryByText(/unsaved changes/)).toBeNull();
-    for (const name of ["Restore", "Discard", "Show what I typed"]) {
-      expect(screen.queryByRole("button", { name })).toBeNull();
-    }
-  };
 
   beforeEach(() => {
     setAuth(unsignedToken(moduleTokenClaims()), ENTITY_ID, ENTITY_NAME);
   });
 
-  /** Edit, change the description (and stage a file), then leave the page with the edit open. */
-  async function editAndLeave({ file = false }: { file?: boolean } = {}) {
+  it("opening the page again shows the request as saved, not the half-typed edit", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { calls } = serve();
     const view = show();
     await loaded();
     await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     const description = await screen.findByDisplayValue(DESCRIPTION);
-    await userEvent.clear(description);
-    await userEvent.type(description, "Half-typed");
-    if (file) {
-      await userEvent.click(screen.getByRole("button", { name: "Add more attachments" }));
-      const upload = await screen.findByRole("dialog");
-      await userEvent.upload(
-        within(upload).getByLabelText("Choose files to attach"),
-        new File(["x"], "receipt.pdf", { type: "application/pdf" }),
-      );
-      await userEvent.click(within(upload).getByRole("button", { name: "Upload" }));
-      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    }
-    view.unmount();
-  }
-
-  it("keeps the edit 2 seconds after the last change, against the request's version", async () => {
-    const { calls } = serve();
-    show();
-    await loaded();
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
-    await userEvent.type(await screen.findByDisplayValue(DESCRIPTION), " and toner");
-
-    await waitFor(() => expect(keptDrafts()).toHaveLength(1), { timeout: 4000 });
-
-    const [kept] = keptDrafts();
-    expect(kept.key).toBe(DRAFT_KEY);
-    expect(kept.value).toMatchObject({
-      basedOn: "2026-03-03T02:00:00Z",
-      value: { fields: { description: `${DESCRIPTION} and toner` }, deletes: [] },
+    fireEvent.change(description, { target: { value: "Half-typed" } });
+    await act(async () => {
+      vi.advanceTimersByTime(3000);
     });
-    expect(calls.filter((c) => c.method === "PUT")).toEqual([]);
-  });
-
-  it("opening the page again goes straight into edit with the draft and its file, asking nothing", async () => {
-    await editAndLeave({ file: true });
-    expect([...draftFiles.data.values()].flat().map((f) => f.name)).toEqual(["receipt.pdf"]);
-
-    show();
-
-    expect(await screen.findByDisplayValue("Half-typed")).toBeInTheDocument();
-    noNotice();
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Select attachment receipt.pdf")).toBeInTheDocument();
-    expect(screen.getByLabelText("Select attachment invoice.pdf")).toBeInTheDocument();
-  });
-
-  it("takes a file the person took off away again when it is put back", async () => {
-    const twoFiles = bill({
-      id: BILL_ID,
-      status: "submitted",
-      contact: "Young Bros Transport",
-      reference: "PR-0001",
-      attachments: [
-        billAttachment(),
-        billAttachment({
-          id: "bill-attachment-2",
-          attachment: {
-            ...billAttachment().attachment,
-            id: "attachment-2",
-            original_name: "po.pdf",
-          },
-        }),
-      ],
-    });
-    serve({ detail: twoFiles });
-    const view = show();
-    await loaded();
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
-    await userEvent.click(await screen.findByLabelText("Select attachment invoice.pdf"));
-    await userEvent.click(screen.getByRole("button", { name: "Delete attachment" }));
-    await userEvent.click(
-      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }),
-    );
-    await waitFor(() =>
-      expect(screen.queryByLabelText("Select attachment invoice.pdf")).not.toBeInTheDocument(),
-    );
-    view.unmount();
-    expect(keptDrafts()[0].value).toMatchObject({ value: { deletes: ["bill-attachment-1"] } });
-
-    const { calls } = serve({ detail: twoFiles });
-    show();
-    await screen.findByRole("button", { name: "Save Changes" });
-    expect(screen.queryByLabelText("Select attachment invoice.pdf")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Select attachment po.pdf")).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-
-    await waitFor(() =>
-      expect(
-        calls.some(
-          (c) => c.method === "DELETE" && c.path.endsWith("/attachments/bill-attachment-1"),
-        ),
-      ).toBe(true),
-    );
-  });
-
-  it("Save Changes clears it", async () => {
-    await editAndLeave();
-    const { calls } = serve();
-    show();
-    await screen.findByDisplayValue("Half-typed");
-
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-
-    await waitFor(() => expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument());
-    expect(calls.find((c) => c.method === "PUT")?.body).toMatchObject({
-      description: "Half-typed",
-    });
+    vi.useRealTimers();
     expect(keptDrafts()).toEqual([]);
-  });
+    view.unmount();
 
-  it("Cancel's Discard changes clears it too", async () => {
-    show();
-    await loaded();
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
-    await userEvent.type(await screen.findByDisplayValue(DESCRIPTION), " more");
-
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await userEvent.click(
-      within(screen.getByRole("dialog", { name: "Leave without saving?" })).getByRole("button", {
-        name: "Discard changes",
-      }),
-    );
-
-    await waitFor(() => expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument());
-    expect(keptDrafts()).toEqual([]);
-  });
-
-  it("is dropped silently, never put back, when the request was saved again since", async () => {
-    await editAndLeave();
-    serve({
-      detail: bill({
-        id: BILL_ID,
-        status: "submitted",
-        contact: "Young Bros Transport",
-        reference: "PR-0001",
-        attachments: [billAttachment()],
-        updated_at: "2026-03-04T09:00:00Z",
-      }),
-    });
-    expect(localStorage.getItem(DRAFT_KEY)).not.toBeNull();
     show();
     await loaded();
 
-    await waitFor(() => expect(localStorage.getItem(DRAFT_KEY)).toBeNull());
-    expect(screen.getByText(DESCRIPTION)).toBeInTheDocument();
-    expect(screen.queryByDisplayValue("Half-typed")).toBeNull();
     expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
-    noNotice();
-  });
-
-  it("is dropped silently when this person can no longer edit the request", async () => {
-    await editAndLeave();
-    expect(localStorage.getItem(DRAFT_KEY)).not.toBeNull();
-    setAuth(unsignedToken(moduleTokenClaims({ is_view_only: true })), ENTITY_ID, ENTITY_NAME);
-    show();
-    await loaded();
-
-    await waitFor(() => expect(localStorage.getItem(DRAFT_KEY)).toBeNull());
-    expect(screen.getByText(DESCRIPTION)).toBeInTheDocument();
     expect(screen.queryByDisplayValue("Half-typed")).toBeNull();
-    noNotice();
+    expect(screen.queryByRole("button", { name: "Save Changes" })).toBeNull();
+    expect(calls.filter((c) => c.method === "PUT")).toEqual([]);
   });
 });
 

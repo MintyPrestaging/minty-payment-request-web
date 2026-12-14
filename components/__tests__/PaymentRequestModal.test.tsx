@@ -1055,14 +1055,12 @@ describe("the duplicate reminder before a save (owner's decisions doc DUP1, 2026
   });
 });
 
-// Auto-saved drafts (owner's decisions doc L1, 2026-11-20): what is typed is kept in this browser
-// 2 seconds after the last change (`@minty/shared/drafts`), and put back at once, with no notice
-// and nothing to pick (the user, 2026-11-24), when the page is opened again after a reload, a
-// closed tab or an expired session. Never the real bill: only Save as Draft (the real draft) or
-// Confirm writes that. Every deliberate close asks or saves (the user, 2026-12-11), so closing on
-// purpose never leaves a copy: the next Add Payment is a new payment.
-describe("the auto-saved draft", () => {
-  /** Nothing about the draft is drawn: no notice, no Restore or Discard. */
+// No auto-save in Payment Request (the user, 2026-12-14): nothing typed is kept in this browser.
+// A draft is only what Save as Draft writes; after a close, a reload, a closed tab or an expired
+// session the next Add Payment is blank. Every deliberate close with input still asks "Leave
+// without saving?" (the user, 2026-12-11), since what was typed is then gone.
+describe("nothing kept in the browser", () => {
+  /** Nothing about a draft is drawn: no notice, no Restore or Discard. */
   const noNotice = () => {
     expect(screen.queryByText(/unsaved changes/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
@@ -1094,26 +1092,10 @@ describe("the auto-saved draft", () => {
     await userEvent.click(screen.getByRole("button", { name: "Add Payment" }));
     await suggested();
   };
-
-  /** Type a description and an amount and attach a file, then leave the page with the dialog
-   * open (a reload, a closed tab, an expired session): the copy is what is left behind. */
-  async function typeAndLeavePage() {
-    render(<Harness />);
-    await suggested();
-    await userEvent.type(description(), "Printer paper");
-    await userEvent.type(within(dialog()).getByPlaceholderText("0.00"), "1234.5");
-    await userEvent.upload(filePicker(), file("invoice.pdf", "application/pdf"));
-    cleanup();
-  }
-  /** The page again, as after a reload: the list with Add Payment open. */
-  const pageAgain = async () => {
-    render(<Harness />);
-    await suggested();
-  };
   const leaveQuestion = () => screen.queryByRole("dialog", { name: "Leave without saving?" });
 
   beforeEach(() => {
-    // a token naming the person and the company, as Minty mints it: drafts are kept per both
+    // a token naming the person and the company, as Minty mints it (what a kept copy was keyed by)
     setAuth(unsignedToken(moduleTokenClaims()), ENTITY_ID, ENTITY_NAME);
   });
 
@@ -1121,37 +1103,47 @@ describe("the auto-saved draft", () => {
     vi.useRealTimers();
   });
 
-  it("keeps what is typed 2 seconds after the last change, and writes nothing to the API", async () => {
+  it("keeps nothing in the browser while typing, and writes nothing to the API", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { posted } = serve();
     render(<Harness />);
     await suggested();
 
     fireEvent.change(description(), { target: { value: "Printer paper" } });
+    fireEvent.change(within(dialog()).getByPlaceholderText("0.00"), { target: { value: "4321" } });
+    await userEvent.upload(filePicker(), file("invoice.pdf", "application/pdf"));
     await act(async () => {
-      vi.advanceTimersByTime(1900);
-    });
-    expect(keptDrafts()).toEqual([]);
-    await act(async () => {
-      vi.advanceTimersByTime(200);
+      vi.advanceTimersByTime(5000);
     });
 
-    const kept = keptDrafts();
-    expect(kept).toHaveLength(1);
-    expect(kept[0].key).toBe(
-      `minty:draft:1:${moduleTokenClaims().user_id}:${ENTITY_ID}:pr.add-payment:new`,
-    );
-    expect(kept[0].value).toMatchObject({
-      form: "pr.add-payment",
-      record: "new",
-      basedOn: null,
-      // the suggested Payment No. and today's invoice date are not the person's: not kept
-      value: { billNo: null, invoiceDate: null, description: "Printer paper" },
-    });
+    expect(keptDrafts()).toEqual([]);
+    expect(draftFiles.data.size).toBe(0);
     expect(posted).toEqual([]);
   });
 
-  it("a form nobody touched closes at once, asking nothing and keeping nothing", async () => {
+  it("after a reload with the dialog open, Add Payment is blank", async () => {
+    render(<Harness />);
+    await suggested();
+    await userEvent.type(description(), "Printer paper");
+    await userEvent.type(within(dialog()).getByPlaceholderText("0.00"), "4321");
+    fireEvent.change(within(dialog()).getByLabelText(/Payment No\./), {
+      target: { value: "INV-77" },
+    });
+    await userEvent.upload(filePicker(), file("invoice.pdf", "application/pdf"));
+    await new Promise((r) => setTimeout(r, 2500));
+    cleanup();
+
+    render(<Harness />);
+    await suggested();
+
+    expect(description()).toHaveValue("");
+    expect(within(dialog()).getByPlaceholderText("0.00")).toHaveValue("");
+    expect(within(dialog()).queryByRole("button", { name: "Preview invoice.pdf" })).toBeNull();
+    noNotice();
+    expect(keptDrafts()).toEqual([]);
+  }, 10_000);
+
+  it("a form nobody touched closes at once, asking nothing", async () => {
     render(<Harness />);
     await suggested();
 
@@ -1159,79 +1151,25 @@ describe("the auto-saved draft", () => {
 
     expect(leaveQuestion()).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(keptDrafts()).toEqual([]);
   });
 
-  it("after a reload, the fields and the file are put back at once, asking nothing", async () => {
-    await typeAndLeavePage();
-    expect(keptDrafts()).toHaveLength(1);
-    expect([...draftFiles.data.values()].flat().map((f) => f.name)).toEqual(["invoice.pdf"]);
-
-    await pageAgain();
-
-    await waitFor(() => expect(description()).toHaveValue("Printer paper"));
-    noNotice();
-    expect(within(dialog()).getByPlaceholderText("0.00")).toHaveValue("1,234.50");
-    expect(within(dialog()).getByText(/Uploaded files \(1\)/)).toBeInTheDocument();
-    expect(
-      within(dialog()).getByRole("button", { name: "Preview invoice.pdf" }),
-    ).toBeInTheDocument();
-    // the freshly suggested Payment No. stays, since the person never typed one
-    expect(within(dialog()).getByLabelText(/Payment No\./)).toHaveValue("MBIOVI-1");
-  });
-
-  it("puts back a Payment No. the person typed", async () => {
+  it("Save as Draft is the draft: the next Add Payment starts blank", async () => {
     render(<Harness />);
     await suggested();
-    fireEvent.change(within(dialog()).getByLabelText(/Payment No\./), {
-      target: { value: "INV-77" },
-    });
-    cleanup();
-
-    render(<Harness />);
-
-    await waitFor(() =>
-      expect(within(dialog()).getByLabelText(/Payment No\./)).toHaveValue("INV-77"),
-    );
-    noNotice();
-  });
-
-  it("Save as Draft clears it, so the next Add Payment starts clean", async () => {
-    await typeAndLeavePage();
-    await pageAgain();
-    await waitFor(() => expect(description()).toHaveValue("Printer paper"));
+    await userEvent.type(description(), "Printer paper");
 
     await userEvent.click(saveDraft());
 
     await waitFor(() => expect(onSaveDraft).toHaveBeenCalled());
-    expect(keptDrafts()).toEqual([]);
     await reopen();
     expect(description()).toHaveValue("");
     noNotice();
-  });
-
-  it("Confirm clears it too", async () => {
-    serve({ draft: () => answer(201, bill({ id: "bill-sent", reference: "PR-0100" })) });
-    render(<Harness />);
-    await suggested();
-    await userEvent.type(within(dialog()).getByPlaceholderText("0.00"), "6000");
-    fireEvent.change(document.getElementById("pr-due-date")!, { target: { value: "2026-03-31" } });
-    await userEvent.click(document.getElementById("pr-contact")!);
-    await userEvent.click(await screen.findByRole("option", { name: "ABC Furniture" }));
-    await userEvent.click(document.getElementById("pr-account")!);
-    await userEvent.click(await screen.findByRole("option", { name: /^429 - / }));
-    await userEvent.upload(filePicker(), file("invoice.pdf", "application/pdf"));
-
-    await userEvent.click(confirm());
-
-    await waitFor(() => expect(onConfirm).toHaveBeenCalled());
     expect(keptDrafts()).toEqual([]);
-    expect(draftFiles.data.size).toBe(0);
   });
 
   // Unsaved changes (the user, 2026-12-11): the X, Escape, the backdrop and Cancel ask "Leave
-  // without saving?" while anything is typed. Go Back stays; Discard changes closes and drops the
-  // copy, so the next Add Payment is a new payment.
+  // without saving?" while anything is typed. Go Back stays; Discard changes closes, and the next
+  // Add Payment is a new payment.
   const ways: [string, () => Promise<unknown>][] = [
     ["the X", async () => userEvent.click(screen.getByRole("button", { name: "Close" }))],
     ["Escape", async () => userEvent.keyboard("{Escape}")],
@@ -1242,7 +1180,7 @@ describe("the auto-saved draft", () => {
     ["Cancel", async () => userEvent.click(screen.getByRole("button", { name: "Cancel" }))],
   ];
   for (const [way, leave] of ways) {
-    it(`${way} with something typed asks first; Go Back keeps it, Discard changes drops it`, async () => {
+    it(`${way} with something typed asks first; Go Back keeps it, Discard changes closes`, async () => {
       render(<Harness />);
       await suggested();
       await userEvent.type(description(), "Printer paper");
@@ -1262,20 +1200,22 @@ describe("the auto-saved draft", () => {
       );
 
       expect(screen.queryByRole("dialog")).toBeNull();
-      expect(keptDrafts()).toEqual([]);
       await reopen();
       expect(description()).toHaveValue("");
       noNotice();
+      expect(keptDrafts()).toEqual([]);
     });
   }
 
-  it("is never offered to another person signed in on the same browser", async () => {
-    await typeAndLeavePage();
-    setAuth(unsignedToken(moduleTokenClaims({ user_id: "someone-else" })), ENTITY_ID, ENTITY_NAME);
+  it("a Payment No. of the person's own counts as a change to ask about", async () => {
+    render(<Harness />);
+    await suggested();
+    fireEvent.change(within(dialog()).getByLabelText(/Payment No\./), {
+      target: { value: "INV-77" },
+    });
 
-    await pageAgain();
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
 
-    expect(description()).toHaveValue("");
-    noNotice();
+    expect(leaveQuestion()).not.toBeNull();
   });
 });

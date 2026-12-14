@@ -4,7 +4,7 @@
 // Two exports, one file, and the difference between them is the point - the read-only body must
 // offer no field to type in at all.
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -476,121 +476,35 @@ describe("the duplicate reminder before a save (owner's decisions doc DUP1, 2026
   });
 });
 
-// Auto-saved drafts (owner's decisions doc L1, 2026-11-20): the inline edit of a draft is kept in
-// this browser 2 s after the last change, against the request's `updated_at`, and put back at
-// once when the card opens again - no notice, nothing to pick (the user, 2026-11-24); a stale one
-// is dropped silently. Only Save Changes writes the request.
-describe("the auto-saved draft of an inline edit", () => {
+// No auto-save (the user, 2026-12-14; replaces the owner's decisions doc L1 of 2026-11-20 here):
+// an inline edit left open is not kept in this browser. Opening the card again shows it as saved.
+describe("an inline edit left open is not kept", () => {
   const DESCRIPTION = "Corporate stationery and printer supplies";
-  const DRAFT_KEY = `minty:draft:1:${moduleTokenClaims().user_id}:${ENTITY_ID}:pr.easy-view:${BILL_ID}`;
-  /** Nothing about the draft is drawn: no notice, no Restore, Discard or Show what I typed. */
-  const noNotice = () => {
-    expect(screen.queryByText(/unsaved changes/)).toBeNull();
-    for (const name of ["Restore", "Discard", "Show what I typed"]) {
-      expect(screen.queryByRole("button", { name })).toBeNull();
-    }
-  };
 
   beforeEach(() => {
     setAuth(unsignedToken(moduleTokenClaims()), ENTITY_ID, ENTITY_NAME);
   });
 
-  async function editAndClose() {
+  it("opening the card again shows the request as saved, not the half-typed edit", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { calls } = serve();
     const view = showDraft();
     await loaded();
     await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     const description = await screen.findByDisplayValue(DESCRIPTION);
-    await userEvent.clear(description);
-    await userEvent.type(description, "Half-typed");
+    fireEvent.change(description, { target: { value: "Half-typed" } });
+    await act(async () => {
+      vi.advanceTimersByTime(3000);
+    });
+    vi.useRealTimers();
+    expect(keptDrafts()).toEqual([]);
     view.unmount();
-  }
 
-  it("keeps the edit 2 seconds after the last change, against the request's version", async () => {
-    const { calls } = serve();
-    showDraft();
-    await loaded();
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
-    await userEvent.type(await screen.findByDisplayValue(DESCRIPTION), " and toner");
-
-    await waitFor(() => expect(keptDrafts()).toHaveLength(1), { timeout: 4000 });
-
-    const [kept] = keptDrafts();
-    expect(kept.key).toBe(DRAFT_KEY);
-    expect(kept.value).toMatchObject({
-      basedOn: "2026-03-03T02:00:00Z",
-      value: { description: `${DESCRIPTION} and toner` },
-    });
-    expect(calls.filter((c) => c.method === "PUT")).toEqual([]);
-  });
-
-  it("opening the card again goes straight into edit with what was typed, asking nothing", async () => {
-    await editAndClose();
-    showDraft();
-
-    expect(await screen.findByDisplayValue("Half-typed")).toBeInTheDocument();
-    noNotice();
-  });
-
-  it("Save Changes clears it", async () => {
-    await editAndClose();
-    const { calls } = serve();
-    showDraft();
-    await screen.findByDisplayValue("Half-typed");
-
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-
-    await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
-    expect(calls.find((c) => c.method === "PUT")?.body).toMatchObject({
-      description: "Half-typed",
-    });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument());
-    expect(keptDrafts()).toEqual([]);
-  });
-
-  it("Cancel throws it away", async () => {
-    showDraft();
-    await loaded();
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
-    await userEvent.type(await screen.findByDisplayValue(DESCRIPTION), " more");
-
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-
-    await waitFor(() => expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument());
-    expect(keptDrafts()).toEqual([]);
-  });
-
-  it("is dropped silently, never put back, when the request was saved again since", async () => {
-    await editAndClose();
-    serve({
-      detail: bill({
-        id: BILL_ID,
-        status: "draft",
-        contact: "Young Bros Transport",
-        reference: "PR-0001",
-        attachments: [billAttachment()],
-        updated_at: "2026-03-04T09:00:00Z",
-      }),
-    });
-    expect(localStorage.getItem(DRAFT_KEY)).not.toBeNull();
     showDraft();
     await loaded();
 
-    await waitFor(() => expect(localStorage.getItem(DRAFT_KEY)).toBeNull());
-    expect(screen.getByText(DESCRIPTION)).toBeInTheDocument();
-    expect(screen.queryByDisplayValue("Half-typed")).toBeNull();
     expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
-    noNotice();
-  });
-
-  it("is dropped silently when this person can no longer edit the request", async () => {
-    await editAndClose();
-    expect(localStorage.getItem(DRAFT_KEY)).not.toBeNull();
-    showDraft({ isViewOnly: true });
-    await loaded();
-
-    await waitFor(() => expect(localStorage.getItem(DRAFT_KEY)).toBeNull());
-    expect(screen.getByText(DESCRIPTION)).toBeInTheDocument();
     expect(screen.queryByDisplayValue("Half-typed")).toBeNull();
-    noNotice();
+    expect(calls.filter((c) => c.method === "PUT")).toEqual([]);
   });
 });
