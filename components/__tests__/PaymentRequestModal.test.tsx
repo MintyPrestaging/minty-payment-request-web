@@ -159,7 +159,7 @@ describe("the dialog", () => {
   it("closes without saving", async () => {
     show();
 
-    await userEvent.click(screen.getByRole("button", { name: "Close dialog" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
 
     expect(onClose).toHaveBeenCalled();
   });
@@ -1167,16 +1167,12 @@ describe("nothing kept in the browser", () => {
     expect(keptDrafts()).toEqual([]);
   });
 
-  // Unsaved changes (the user, 2026-12-11): the X, Escape, the backdrop and Cancel ask "Leave
+  // Unsaved changes (the user, 2026-12-11): the X, Escape and Cancel ask "Leave
   // without saving?" while anything is typed. Go Back stays; Discard changes closes, and the next
   // Add Payment is a new payment.
   const ways: [string, () => Promise<unknown>][] = [
     ["the X", async () => userEvent.click(screen.getByRole("button", { name: "Close" }))],
     ["Escape", async () => userEvent.keyboard("{Escape}")],
-    [
-      "the backdrop",
-      async () => userEvent.click(screen.getByRole("button", { name: "Close dialog" })),
-    ],
     ["Cancel", async () => userEvent.click(screen.getByRole("button", { name: "Cancel" }))],
   ];
   for (const [way, leave] of ways) {
@@ -1206,6 +1202,19 @@ describe("nothing kept in the browser", () => {
       expect(keptDrafts()).toEqual([]);
     });
   }
+
+  it("a click outside the dialog neither closes it nor asks", async () => {
+    // The user, 2026-12-14: only its own buttons and Escape close it.
+    render(<Harness />);
+    await suggested();
+    await userEvent.type(description(), "Printer paper");
+    expect(screen.queryByRole("button", { name: "Close dialog" })).toBeNull();
+    const backdrop = dialog().parentElement!.firstElementChild!;
+    fireEvent.mouseDown(backdrop);
+    fireEvent.click(backdrop);
+    expect(leaveQuestion()).toBeNull();
+    expect(description()).toHaveValue("Printer paper");
+  });
 
   it("a Payment No. of the person's own counts as a change to ask about", async () => {
     render(<Harness />);

@@ -336,7 +336,7 @@ export function PaymentRequestModal({
   const [billNo, setBillNo] = useState("");
   /** The person typed a Payment No. of their own (not the suggested one): a change to ask about. */
   const [billNoTouched, setBillNoTouched] = useState(false);
-  /** "Leave without saving?" is open (the X, Escape, the backdrop or Cancel with input). */
+  /** "Leave without saving?" is open (the X, Escape or Cancel with input). */
   const [leaving, setLeaving] = useState(false);
   const requestCloseRef = useRef<() => void>(() => undefined);
   const [amount, setAmount] = useState("");
@@ -927,7 +927,7 @@ export function PaymentRequestModal({
     }
   };
 
-  // Unsaved changes (the user, 2026-12-11): the X, Escape, the backdrop and Cancel close at once
+  // Unsaved changes (the user, 2026-12-11): the X, Escape and Cancel close at once
   // when nothing was typed, and otherwise ask "Leave without saving?". Go Back stays; Discard
   // changes closes. Nothing is kept in the browser (the user, 2026-12-14: no auto-save in
   // Payment Request), so every Add Payment - after a close, a reload or a closed tab - is blank.
@@ -1086,12 +1086,8 @@ export function PaymentRequestModal({
       className="fixed inset-0 z-[300] flex items-center justify-center overflow-clip overscroll-none p-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] sm:p-4 md:p-6"
       role="presentation"
     >
-      <button
-        type="button"
-        aria-label="Close dialog"
-        className="absolute inset-0 bg-overlay-scrim backdrop-blur-[1px]"
-        onClick={requestClose}
-      />
+      {/* A click on the backdrop never closes it (the user, 2026-12-14); Escape and its buttons do. */}
+      <div aria-hidden="true" className="absolute inset-0 bg-overlay-scrim backdrop-blur-[1px]" />
       <div
         role="dialog"
         aria-modal="true"

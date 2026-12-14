@@ -7,7 +7,7 @@
 //
 // e2e/13_subscription_notice.spec.ts covers the once-per-sign-in behaviour around it.
 
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -114,7 +114,7 @@ describe("the dialog", () => {
     ).toBeInTheDocument();
   });
 
-  it("closes on Dismiss, on Escape and on the backdrop", async () => {
+  it("closes on Dismiss and on Escape, never on the backdrop", async () => {
     show(notice());
 
     await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
@@ -123,8 +123,12 @@ describe("the dialog", () => {
     await userEvent.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledTimes(2);
 
-    await userEvent.click(screen.getByRole("button", { name: "Go back" }));
-    expect(onClose).toHaveBeenCalledTimes(3);
+    // A click outside it never closes it (the user, 2026-12-14): the backdrop is no control.
+    expect(screen.queryByRole("button", { name: "Go back" })).toBeNull();
+    const backdrop = dialog().parentElement!.firstElementChild!;
+    fireEvent.mouseDown(backdrop);
+    fireEvent.click(backdrop);
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it("holds the page still while it is open", () => {

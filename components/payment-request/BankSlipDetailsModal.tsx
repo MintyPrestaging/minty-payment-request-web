@@ -753,12 +753,8 @@ export function BankSlipDetailsModal({
 
   return createPortal(
     <div className={overlayClass} role="presentation">
-      <button
-        type="button"
-        aria-label="Close dialog"
-        className="absolute inset-0 bg-overlay-scrim backdrop-blur-[1px]"
-        onClick={onClose}
-      />
+      {/* A click on the backdrop never closes it (the user, 2026-12-14); Escape and its buttons do. */}
+      <div aria-hidden="true" className="absolute inset-0 bg-overlay-scrim backdrop-blur-[1px]" />
       <div
         role="dialog"
         aria-modal="true"

@@ -13,7 +13,7 @@
  * the sentences, the secondary
  * button (Go back; grey-edged, or teal for "Try again now" / "Discard changes") and the
  * confirming button in the tone the change calls for (teal to add, orange to change, red to
- * cancel). Escape and the backdrop take the secondary way out - or `onDismiss` where that is
+ * cancel). Escape takes the secondary way out - or `onDismiss` where that is
  * not the safe one; while the change is being applied nothing closes it.
  */
 
@@ -78,7 +78,7 @@ export function ConfirmDialog({
   confirmHref?: string;
   onConfirm: () => void;
   onBack: () => void;
-  /** Escape and the backdrop, when the secondary button is not the safe way out. */
+  /** Escape, when the secondary button is not the safe way out. */
   onDismiss?: () => void;
   /** `alertdialog` for the payment-request confirms (2026-11-17); `dialog` otherwise. */
   role?: "dialog" | "alertdialog";

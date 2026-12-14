@@ -146,7 +146,7 @@ describe("the dialog", () => {
     expect(dialog()).toHaveTextContent("Upload Bank Slip");
   });
 
-  it("closes on its own control, on Cancel, on Escape and on the backdrop", async () => {
+  it("closes on its own control, on Cancel and on Escape, never on the backdrop", async () => {
     show();
 
     await userEvent.click(within(dialog()).getByRole("button", { name: "Close" }));
@@ -158,8 +158,12 @@ describe("the dialog", () => {
     await userEvent.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledTimes(3);
 
-    await userEvent.click(screen.getByRole("button", { name: "Close dialog" }));
-    expect(onClose).toHaveBeenCalledTimes(4);
+    // A click outside it never closes it (the user, 2026-12-14): the backdrop is no control.
+    expect(screen.queryByRole("button", { name: "Close dialog" })).toBeNull();
+    const backdrop = dialog().parentElement!.firstElementChild!;
+    fireEvent.mouseDown(backdrop);
+    fireEvent.click(backdrop);
+    expect(onClose).toHaveBeenCalledTimes(3);
   });
 });
 

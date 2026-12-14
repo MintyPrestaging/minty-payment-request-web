@@ -6,7 +6,7 @@
 // wrapper is tested for the words it chooses - including the ones that change with a count or a
 // name, which is where a wrong sentence would actually reach somebody.
 
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -69,7 +69,7 @@ describe("the scaffold", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("closes on Cancel, on Escape and on the backdrop", async () => {
+  it("closes on Cancel and on Escape, never on the backdrop", async () => {
     show();
 
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -78,8 +78,12 @@ describe("the scaffold", () => {
     await userEvent.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledTimes(2);
 
-    await userEvent.click(screen.getByRole("button", { name: "Go back" }));
-    expect(onClose).toHaveBeenCalledTimes(3);
+    // A click outside it never closes it (the user, 2026-12-14): the backdrop is no control.
+    expect(screen.queryByRole("button", { name: "Go back" })).toBeNull();
+    const backdrop = dialog().parentElement!.firstElementChild!;
+    fireEvent.mouseDown(backdrop);
+    fireEvent.click(backdrop);
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it("does not close on a press inside the dialog", async () => {
@@ -97,7 +101,6 @@ describe("the scaffold", () => {
     expect(screen.getByRole("button", { name: "Voiding…" })).toBeDisabled();
 
     await userEvent.keyboard("{Escape}");
-    await userEvent.click(screen.getByRole("button", { name: "Go back" }));
     expect(onClose).not.toHaveBeenCalled();
   });
 

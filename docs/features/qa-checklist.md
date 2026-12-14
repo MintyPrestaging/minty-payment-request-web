@@ -113,7 +113,7 @@ WHERE id = '<id>';` plus `SELECT * FROM pettycashv3.bill_line WHERE bill_id = '<
 - [ ] Add Payment: type a description and an amount (4321), attach a file, wait 3 seconds.
       DevTools → Application → Local Storage: no `minty:draft:` key. Reload, open Add Payment:
       blank, with a fresh Payment No.
-- [ ] Add Payment with something typed: the X, Escape, the backdrop and Cancel each ask "Leave
+- [ ] Add Payment with something typed: the X, Escape and Cancel each ask (a backdrop click does nothing) "Leave
       without saving?". Go Back keeps the form as typed; Discard changes closes, and the next
       Add Payment opens blank. Untouched: they close at once.
 - [ ] The Draft tab lists only what Save as Draft saved.

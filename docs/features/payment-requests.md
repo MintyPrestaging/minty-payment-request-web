@@ -60,7 +60,7 @@ Colours: @minty/shared colors.css roles only (owner 2026-11-18); Dark follows th
 
 ## Question dialogs (owner, 2026-11-17)
 
-Every yes/no question - the four delete/void confirms (`AttachmentDeleteConfirmModal`, `BulkDeleteConfirmModal`, `PaymentDeleteConfirmModal`, `RowDeleteConfirmModal`, through `components/payment-request/ConfirmDialog.tsx`), `OverpaymentWarningModal` and `SubscriptionNoticeModal` - draws minty-web's `ConfirmDialog` (the copy at `features/subscription/components/`, with three local options: `role`, so they stay `alertdialog`s named by their title and described by their body; node labels; `confirmHref` for the notice's link). This replaces 2026-10-13's "Part 14 wins here" for questions (Figma comparison: Independent Minty, node 505:589). Titles, sentences and labels are unchanged; destructive confirms take minty-web's red tone, the rest teal; Escape and the blurred backdrop ("Go back") close. Forms and details (Add Payment, Record payment, Upload, Bank slip details) and the full-screen viewer keep their Part 14 frames for now.
+Every yes/no question - the four delete/void confirms (`AttachmentDeleteConfirmModal`, `BulkDeleteConfirmModal`, `PaymentDeleteConfirmModal`, `RowDeleteConfirmModal`, through `components/payment-request/ConfirmDialog.tsx`), `OverpaymentWarningModal` and `SubscriptionNoticeModal` - draws minty-web's `ConfirmDialog` (the copy at `features/subscription/components/`, with three local options: `role`, so they stay `alertdialog`s named by their title and described by their body; node labels; `confirmHref` for the notice's link). This replaces 2026-10-13's "Part 14 wins here" for questions (Figma comparison: Independent Minty, node 505:589). Titles, sentences and labels are unchanged; destructive confirms take minty-web's red tone, the rest teal; Escape closes; a click on the blurred backdrop does nothing (the user, 2026-12-14). Forms and details (Add Payment, Record payment, Upload, Bank slip details) and the full-screen viewer keep their Part 14 frames for now.
 
 ## Add Payment (`components/PaymentRequestModal.tsx`)
 
@@ -308,7 +308,7 @@ request past Draft with no file at all is listed too (one from before the record
 
 ## The detail page (`/entity/<shortid>/<name>/payment-request/<Payment No.>`)
 
-- **Unsaved changes in edit mode (owner, 2026-11-17):** while a field differs from where editing began, a file is staged, or one of the request's files was taken off, a link out (the sidebar, the list, "‹ Back"), the browser's Back and **Cancel** ask "Leave without saving?" in the page - minty-web's `LeaveDialog` (`features/subscription/components/InterruptedDialogs.tsx`, portalled above the sidebar drawer) over `@minty/shared/leaveGuard`. Go Back stays with the changes; Discard changes puts the saved request back (`handleCancel`) and goes on. Nothing changed: Cancel and every link leave at once. A reload or a closed tab leaves without asking (no native browser dialog) - and what was typed is lost (no auto-save since 2026-12-14, below). **Add Payment asks too (the user, 2026-12-11):** with anything typed or attached, its X, Escape, the backdrop and **Cancel** ask the same "Leave without saving?" (the same `LeaveDialog`, at z 440 above the form); Go Back stays, **Discard changes** closes, and the next Add Payment is a new, blank payment. Nothing typed: they close at once. Record payment and Upload don't ask and keep nothing (owner chose the detail page only for the question).
+- **Unsaved changes in edit mode (owner, 2026-11-17):** while a field differs from where editing began, a file is staged, or one of the request's files was taken off, a link out (the sidebar, the list, "‹ Back"), the browser's Back and **Cancel** ask "Leave without saving?" in the page - minty-web's `LeaveDialog` (`features/subscription/components/InterruptedDialogs.tsx`, portalled above the sidebar drawer) over `@minty/shared/leaveGuard`. Go Back stays with the changes; Discard changes puts the saved request back (`handleCancel`) and goes on. Nothing changed: Cancel and every link leave at once. A reload or a closed tab leaves without asking (no native browser dialog) - and what was typed is lost (no auto-save since 2026-12-14, below). **Add Payment asks too (the user, 2026-12-11):** with anything typed or attached, its X, Escape and **Cancel** ask the same "Leave without saving?" (the same `LeaveDialog`, at z 440 above the form); Go Back stays, **Discard changes** closes, and the next Add Payment is a new, blank payment. Nothing typed: they close at once. Record payment and Upload don't ask and keep nothing (owner chose the detail page only for the question).
 
 Addressed by the Payment No. (the bill's `reference`) since 2026-10-05, the id when there is none
 (`lib/companyPages.ts` `pages.request(id, reference)`). `lib/useRequestId.ts` turns the address
@@ -430,8 +430,8 @@ the user took it off for good in this app. Petty Cash, minty-web and onboarding 
   `RetiredDrafts` does for the cancellation reason). An explicit sign-out still sweeps this
   person's (`components/ui/sidebarHost.ts` `endSession`, `lib/draftScope.ts`).
 - Tests: "nothing kept in the browser" in `PaymentRequestModal.test.tsx` (nothing in localStorage
-  or the file store while typing; blank after a remount; Save as Draft; the X, Escape, the
-  backdrop and Cancel ask, and Discard changes leaves the next Add Payment blank), "an edit left
+  or the file store while typing; blank after a remount; Save as Draft; the X, Escape and
+  Cancel ask, a backdrop click does nothing, and Discard changes leaves the next Add Payment blank), "an edit left
   open is not kept" in `PaymentRequestDetailBody.test.tsx` and `EasyViewDraftDetailBody.test.tsx`,
   `components/ui/__tests__/RetiredDrafts.test.tsx`, and `e2e/18_no_auto_save.spec.ts` (stubbed;
   360 and 1440: type and attach, nothing in localStorage, reload, Add Payment is blank; an old
@@ -448,7 +448,7 @@ it from `ApiError.body`). The form asks with
 `components/payment-request/DuplicateBillDialog.tsx` (minty-web's `ConfirmDialog`, z 440, above
 Add Payment): "Save it anyway?", the API's sentence and each matching bill as reference ·
 supplier · amount · date (`PR-0002 · ABC Furniture · HKD 6,000.00 · 03 Mar 2026`). **Go back**
-(also Escape and the backdrop; Add Payment leaves that Escape to the question) closes it with the
+(also Escape; Add Payment leaves that Escape to the question) closes it with the
 form exactly as typed; **Save anyway** sends the same body again with `confirm_duplicate: true`
 and carries on as a normal save (attachments, toasts, navigation). It never blocks. Any other 409
 keeps its old handling. The two status roll-backs the app makes after a payment is deleted
