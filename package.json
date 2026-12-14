@@ -15,7 +15,7 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
-    "@minty/shared": "github:minty-live/minty-shared-ts#v0.67.0",
+    "@minty/shared": "github:minty-live/minty-shared-ts#v0.69.0",
     "@vercel/analytics": "^2.0.1",
     "material-symbols": "^0.48.1",
     "next": "16.4.6",
