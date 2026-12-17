@@ -5,20 +5,27 @@ import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 import { fetchMissingAttachments, type MissingAttachmentsBill } from "@/lib/api";
+import { currentUserId, markBillsSeen, seenBillIds } from "@/lib/missingAttachmentsSeen";
 import { ATTACHMENTS_CHANGED } from "@/lib/uploadAttachments";
 import { useCompanyPages } from "@/lib/useCompanyPages";
 
 import { ConfirmDialog } from "./ConfirmDialog";
 
-/** Closed until the next page load: kept for the tab's life, gone on a reload. */
-const closed = new Set<string>();
-
 /**
- * Some attachments didn't upload (the user, 2026-12-11): every member of the company sees this on
- * every page until the files are uploaded again (`POST /bills/attachments-missing/`,
- * `bills/services/expected_files.py`). Each request links to its page with its upload dialog
- * open (`?upload=1`). Close hides it until the next page load. Asked again on every address and
- * after any upload (`ATTACHMENTS_CHANGED`). On minty-web's `ConfirmDialog`.
+ * Some attachments didn't upload (the user, 2026-12-11): the server lists the company's requests
+ * whose files didn't all arrive (`POST /bills/attachments-missing/`,
+ * `bills/services/expected_files.py`), and this pop-up names them. Each request links to its page
+ * with its upload dialog open (`?upload=1`).
+ *
+ * Shown ONCE per person per bill (the user, 2026-12-17): the moment it is shown for some bills,
+ * their ids are remembered for this person (`lib/missingAttachmentsSeen.ts`, `localStorage`
+ * keyed by the token's `user_id`), and it never shows for them again - not after a reload, not
+ * while the bill stays a draft with the file missing. A bill that newly has missing files still
+ * shows once. The server still refuses submit/publish while files are missing.
+ *
+ * Asked again on every address and after any upload (`ATTACHMENTS_CHANGED`); a request already
+ * on screen stays until Close or a link, or until its files arrive. On minty-web's
+ * `ConfirmDialog`.
  */
 export function MissingAttachmentsNotice() {
   const pages = useCompanyPages();
@@ -27,7 +34,14 @@ export function MissingAttachmentsNotice() {
 
   const check = useCallback(() => {
     fetchMissingAttachments()
-      .then((found) => setBills(found.filter((b) => !closed.has(b.id))))
+      .then((found) => {
+        const seen = seenBillIds(currentUserId());
+        // Keep what is on screen (still missing); add only bills not shown to this person before.
+        setBills((shown) => {
+          const onScreen = new Set(shown.map((b) => b.id));
+          return found.filter((b) => onScreen.has(b.id) || !seen.has(b.id));
+        });
+      })
       .catch((e) => console.error("Could not check for attachments that didn't upload:", e));
   }, []);
 
@@ -40,10 +54,16 @@ export function MissingAttachmentsNotice() {
     return () => window.removeEventListener(ATTACHMENTS_CHANGED, check);
   }, [check]);
 
-  const close = () => {
-    for (const b of bills) closed.add(b.id);
-    setBills([]);
-  };
+  // Showing is seeing: remembered as soon as it is on screen, not only on Close.
+  useEffect(() => {
+    if (bills.length > 0)
+      markBillsSeen(
+        currentUserId(),
+        bills.map((b) => b.id),
+      );
+  }, [bills]);
+
+  const close = () => setBills([]);
 
   if (bills.length === 0) return null;
   const link = (b: MissingAttachmentsBill, text: string) => (
