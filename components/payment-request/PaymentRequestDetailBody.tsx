@@ -32,6 +32,7 @@ import {
 import type { ThemedSelectOption } from "@/components/ThemedSelect";
 import { useEntityCurrency, useEntityCurrencyDecimals } from "@/lib/entityCurrency";
 import { formatAmount, formatMoney, isWithinAmountLimits, parseAmount } from "@minty/shared/money";
+import { PublishingOverlay } from "@minty/shared/ui";
 import { billStatusToDisplayLabel } from "@/lib/billStatusDisplay";
 import {
   billHasRemainingCountablePayments,
@@ -1782,6 +1783,12 @@ export function PaymentRequestDetailBody({ onBillUpdated }: PaymentRequestDetail
       <ContactArchivedDialog
         sentence={archivedSentence}
         onClose={() => setArchivedSentence(null)}
+      />
+      {/* the full-screen overlay while it publishes, as Petty Cash's (the user, 2026-12-21) */}
+      <PublishingOverlay
+        open={isPublishing}
+        label={xeroPublishedToMenu ? "Republishing to Xero..." : "Publishing to Xero..."}
+        progress={{ kind: "indeterminate" }}
       />
       <DuplicateBillQuestion
         question={duplicateQuestion}

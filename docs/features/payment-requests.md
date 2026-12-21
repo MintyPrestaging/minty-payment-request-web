@@ -340,8 +340,8 @@ is fresh.
   bar** (`BillActionBar.tsx`): Edit / Save / Cancel, the draft's Submit button, and the
   _payment actions_ menu (`aria-label="More payment actions"` → `role="menu"` "Payment
   actions") with **Publish** (or **Republish** once `bill.published === "published"`) and
-  **Void** / Delete; while a publish runs, a `role="status"` "Publishing…" is shown and
-  the trigger is disabled; a failure is an error toast (`components/Toast.tsx`,
+  **Void** / Delete; while a publish runs, the full-screen publishing overlay covers the page
+  (see "While a publish runs" below) and the trigger is disabled; a failure is an error toast (`components/Toast.tsx`,
   `role="alert"`). Elevated roles only for publish, void, return and payments
   (`useUserRole`). While the request is being edited, **Publish** / **Republish** is greyed
   with "Save your changes first, then publish." under it in the menu (`publishDisabledReason`,
@@ -409,6 +409,16 @@ bills that went leave the selection and the ones that did not stay picked. Rows 
 width (2026-11-19, the owner's mobile-first rule): the card list below 1024px has each card's
 checkbox in a 44px tap target, and on a phone the toolbar puts search on its own line with Filter,
 Download CSV and Bulk Actions on the next (one line from 640px).
+
+**While a publish runs** (the user, 2026-12-21): every publish - the detail page's Publish /
+Republish, the easy view's "Publish to Xero", a row's Publish / Republish and Bulk Actions' Publish -
+covers the page with `@minty/shared/ui`'s `PublishingOverlay` (v0.72), the same overlay Petty Cash
+shows: a spinner, "Publishing to Xero..." (or "Republishing to Xero..."), a bar and "Please do not
+close or navigate away.". One bill has no real progress to tell, so its bar has no value; several
+show "3 of 8 published" as each answer comes back (`publishEach`'s `onSettled`). Nothing closes it
+until the publish ends; a second publish asked for while one runs sends nothing
+(`PaymentRequestView`'s `publishRunning`). The old busy states - the "Publishing…" button and status
+line, the row's spinning ⋮ - are gone.
 
 ## No auto-save (the user, 2026-12-14)
 

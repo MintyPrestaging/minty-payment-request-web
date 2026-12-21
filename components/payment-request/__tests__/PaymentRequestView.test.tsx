@@ -49,7 +49,7 @@ function serve({
   pages?: unknown[][];
   onBills?: (page: number) => void;
   /** Answers a path before the defaults; undefined falls through to them. */
-  route?: (path: string, init?: RequestInit) => Response | undefined;
+  route?: (path: string, init?: RequestInit) => Response | Promise<Response> | undefined;
 } = {}) {
   const billsCalls: number[] = [];
   fetchMock.mockImplementation(async (input, init) => {
@@ -471,6 +471,94 @@ describe("bulk Publish", () => {
       await screen.findByText(`1 payment request wasn't published. ${archived}`),
     ).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("covers the page while it publishes, counts the answers, and sends nothing twice", async () => {
+    // the user, 2026-12-21: the shared full-screen overlay, as Petty Cash's
+    const held: Record<string, (r: Response) => void> = {};
+    const posts: string[] = [];
+    serve({
+      pages: [[KEE, SAM, LEE]],
+      route: (path, init) => {
+        const m = path.match(/\/bills\/([^/]+)\/publish\/$/);
+        if (m && init?.method === "POST") {
+          posts.push(m[1]);
+          return new Promise<Response>((resolve) => {
+            held[m[1]] = resolve;
+          });
+        }
+        return undefined;
+      },
+    });
+    show();
+    await publishThree();
+
+    const overlay = await screen.findByRole("dialog", { name: "Publishing to Xero..." });
+    expect(within(overlay).getByText("0 of 3 published")).toBeInTheDocument();
+    expect(within(overlay).getByText("Please do not close or navigate away.")).toBeInTheDocument();
+
+    // a second Bulk Publish while the first runs sends nothing more
+    await userEvent.click(screen.getByRole("button", { name: "Bulk actions, 3 selected" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Publish" }));
+    expect(posts.sort()).toEqual(["b-kee", "b-lee", "b-sam"]);
+
+    held["b-kee"](answer(200, KEE));
+    expect(await within(overlay).findByText("1 of 3 published")).toBeInTheDocument();
+    held["b-sam"](answer(200, SAM));
+    held["b-lee"](answer(200, LEE));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posts).toHaveLength(3);
+  });
+
+  it("a row's Publish covers the page too, with no count, until the answer is back", async () => {
+    let release: (r: Response) => void = () => undefined;
+    serve({
+      pages: [[KEE, SAM]],
+      route: (path, init) => {
+        if (/\/bills\/b-kee\/publish\/$/.test(path) && init?.method === "POST")
+          return new Promise<Response>((resolve) => {
+            release = resolve;
+          });
+        return undefined;
+      },
+    });
+    show();
+    await loaded();
+    await userEvent.click(table().getByRole("button", { name: "More options for Kee Wah" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Publish" }));
+
+    const overlay = await screen.findByRole("dialog", { name: "Publishing to Xero..." });
+    expect(within(overlay).queryByText(/ of \d+ published/)).toBeNull();
+    expect(within(overlay).getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
+
+    release(answer(200, KEE));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("a row's Republish says Republishing", async () => {
+    const PUBLISHED = { ...KEE, published: "published" };
+    let release: (r: Response) => void = () => undefined;
+    serve({
+      pages: [[PUBLISHED]],
+      route: (path, init) => {
+        if (/\/publish\/$/.test(path) && init?.method === "POST")
+          return new Promise<Response>((resolve) => {
+            release = resolve;
+          });
+        return undefined;
+      },
+    });
+    show();
+    await loaded();
+    await userEvent.click(table().getByRole("button", { name: "More options for Kee Wah" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Republish" }));
+
+    expect(
+      await screen.findByRole("dialog", { name: "Republishing to Xero..." }),
+    ).toBeInTheDocument();
+    release(answer(200, PUBLISHED));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("a name clash stops only that bill, with the API's sentence", async () => {

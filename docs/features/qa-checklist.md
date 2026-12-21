@@ -135,8 +135,9 @@ WHERE id = '<id>';` plus `SELECT * FROM pettycashv3.bill_line WHERE bill_id = '<
       "Pick the supplier from the list, or add them as a new supplier."
 - [ ] Record Payment's date defaults to today on the person's clock, also just after local
       midnight (when UTC is still on yesterday).
-- [ ] **Publish** shows a disabled, "Publishing…" state while in flight, and a failure surfaces
-      as an error toast (not a silently stuck button).
+- [ ] **Publish** (detail, row and Bulk Actions) covers the page with the "Publishing to Xero..."
+      overlay while in flight - Bulk counting "N of M published" - and a failure surfaces as an
+      error toast once it closes.
 - [ ] Once published, the same menu item reads **Republish** — including after a full page
       reload (not just in the current tab's memory).
 - [ ] Publish / Republish / Void / Return / record-a-payment are available only to elevated

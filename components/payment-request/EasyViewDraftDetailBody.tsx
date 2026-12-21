@@ -47,6 +47,7 @@ import {
   INVOICE_DATE_EMPTY,
   SUPPLIER_EMPTY,
 } from "@/lib/formMessages";
+import { PublishingOverlay } from "@minty/shared/ui";
 
 type FieldErrors = Partial<
   Record<"invoiceDate" | "dueDate" | "amount" | "contact" | "accountCode", string>
@@ -504,6 +505,12 @@ export function EasyViewReadonlyBillDetailBody({
             <ContactArchivedDialog
               sentence={archivedSentence}
               onClose={() => setArchivedSentence(null)}
+            />
+            {/* the full-screen overlay while it publishes, as Petty Cash's (the user, 2026-12-21) */}
+            <PublishingOverlay
+              open={isPublishing}
+              label="Publishing to Xero..."
+              progress={{ kind: "indeterminate" }}
             />
           </>
         ) : null

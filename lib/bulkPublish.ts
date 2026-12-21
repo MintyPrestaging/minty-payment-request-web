@@ -30,8 +30,13 @@ const NOT_SENT = "This payment didn't quite make it over to Xero. Mind trying ag
 export async function publishEach(
   ids: readonly string[],
   publish: (id: string) => Promise<Partial<PublishedBill> | unknown> = publishBill,
+  /** Told as each answer comes back, whichever way it went (the publishing overlay's count). */
+  onSettled?: (done: number, total: number) => void,
 ): Promise<BulkPublishResult> {
-  const answers = await Promise.allSettled(ids.map((id) => publish(id)));
+  let done = 0;
+  const answers = await Promise.allSettled(
+    ids.map((id) => publish(id).finally(() => onSettled?.((done += 1), ids.length))),
+  );
   const result: BulkPublishResult = { published: [], restored: [], failed: [] };
   const seen = new Set<string>();
   answers.forEach((answer, i) => {

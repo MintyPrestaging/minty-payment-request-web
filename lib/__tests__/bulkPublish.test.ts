@@ -25,6 +25,26 @@ describe("publishEach", () => {
     ]);
   });
 
+  it("tells each answer as it comes back, whichever way it went", async () => {
+    const counts: [number, number][] = [];
+    const result = await publishEach(
+      ["a", "b", "c"],
+      async (id) => {
+        if (id === "b") throw new ApiError(400, "No account code yet.");
+        return {};
+      },
+      (done, total) => counts.push([done, total]),
+    );
+
+    expect(counts).toEqual([
+      [1, 3],
+      [2, 3],
+      [3, 3],
+    ]);
+    expect(result.published).toEqual(["a", "c"]);
+    expect(result.failed).toEqual([{ id: "b", message: "No account code yet." }]);
+  });
+
   it("lists a restored supplier once however many bills share it", async () => {
     const result = await publishEach(["a", "b"], async (id) =>
       id === "a"

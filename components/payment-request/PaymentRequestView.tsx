@@ -37,6 +37,7 @@ import type { InvoiceAttachmentPreviewItem } from "./InvoiceAttachmentPreview";
 import { useEntityCurrency } from "@/lib/entityCurrency";
 import { isHeic } from "@minty/shared/heic";
 import { formatAmount, formatMoney, parseAmount } from "@minty/shared/money";
+import { PublishingOverlay } from "@minty/shared/ui";
 import { fetchBillBankSlipEnrichment, type BankSlipEnrichment } from "@/lib/bankSlipEnrichment";
 import {
   BILLING_TIME_ZONE,
@@ -814,10 +815,30 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
    * published even when others were refused. Suppliers the publishes restored first (the owner,
    * 2026-12-02) are named in one toast; the refusals in another. Returns the bills that did not go.
    */
+  // the full-screen overlay while a publish runs, as Petty Cash's (the user, 2026-12-21); the ref
+  // refuses a second publish at once, before the state has drawn the overlay over the buttons
+  const [publishing, setPublishing] = useState<{
+    republish: boolean;
+    done: number;
+    total: number;
+  } | null>(null);
+  const publishRunning = useRef(false);
+
   const publishBills = useCallback(
-    async (ids: string[]): Promise<string[]> => {
-      const result = await publishEach(ids);
-      await loadBills();
+    async (ids: string[], republish = false): Promise<string[]> => {
+      if (publishRunning.current) return ids;
+      publishRunning.current = true;
+      setPublishing({ republish, done: 0, total: ids.length });
+      let result: Awaited<ReturnType<typeof publishEach>>;
+      try {
+        result = await publishEach(ids, undefined, (done, total) =>
+          setPublishing((p) => (p ? { ...p, done, total } : p)),
+        );
+        await loadBills();
+      } finally {
+        publishRunning.current = false;
+        setPublishing(null);
+      }
       const restored = restoredSentence(result.restored);
       if (restored) showToast(restored, "info");
       const refused = result.failed;
@@ -878,6 +899,15 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
 
   return (
     <>
+      <PublishingOverlay
+        open={publishing !== null}
+        label={publishing?.republish ? "Republishing to Xero..." : "Publishing to Xero..."}
+        progress={
+          publishing && publishing.total > 1
+            ? { kind: "count", done: publishing.done, total: publishing.total }
+            : { kind: "indeterminate" }
+        }
+      />
       <PaymentRequestToolbar
         activeStatuses={statusFilters}
         onActiveStatusesChange={setStatusFilters}
@@ -1054,7 +1084,7 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
                 // the path taken right after reconnecting Xero, so a Xero sign-in refusal reads
                 // as the reconnect hint (publishEach), as on the detail page.
                 onRowRepublish={async (rowId) => {
-                  await publishBills([rowId]);
+                  await publishBills([rowId], true);
                 }}
                 onBankSlipUploaded={loadBills}
                 onRetryBankSlips={retryBankSlips}

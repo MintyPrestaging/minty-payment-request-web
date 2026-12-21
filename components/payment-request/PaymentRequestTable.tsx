@@ -516,12 +516,6 @@ export function PaymentRequestTable({
   const [rowMenu, setRowMenu] = useState<RowMenuState | null>(null);
   const [rowDeleteConfirmId, setRowDeleteConfirmId] = useState<string | null>(null);
   const [rowDeletePending, setRowDeletePending] = useState(false);
-  /** Row whose (re)publish is in flight. The menu closes on click, so without this the
-      row gave no sign that a Xero round trip was running. */
-  const [rowPublishPending, setRowPublishPending] = useState<{
-    rowId: string;
-    mode: "publish" | "republish";
-  } | null>(null);
   const [columnsMenu, setColumnsMenu] = useState<ColumnsMenuState | null>(null);
   const [columnVisibility, setColumnVisibility] = useState<Record<ColumnSelectorKey, boolean>>(
     () => ({ ...DEFAULT_COLUMN_VISIBILITY }),
@@ -620,20 +614,14 @@ export function PaymentRequestTable({
     return rows.find((r) => r.id === rowDeleteConfirmId)?.status === "Draft";
   }, [rowDeleteConfirmId, rows]);
 
+  // While it runs the page shows the full-screen publishing overlay (the user, 2026-12-21).
   const runRowPublish = useCallback(
-    async (
-      rowId: string,
-      mode: "publish" | "republish",
-      handler?: (rowId: string) => void | Promise<void>,
-    ) => {
+    async (rowId: string, handler?: (rowId: string) => void | Promise<void>) => {
       if (!handler) return;
-      setRowPublishPending({ rowId, mode });
       try {
         await Promise.resolve(handler(rowId));
       } catch {
         /* error surfaced by parent */
-      } finally {
-        setRowPublishPending(null);
       }
     },
     [],
@@ -1166,7 +1154,6 @@ export function PaymentRequestTable({
                   const isReturned = row.status === "Returned";
                   const bankslipReadOnly = isVoided || isDraft;
                   const xeroConnected = !isDraft && row.xeroActive;
-                  const isRowPublishing = rowPublishPending?.rowId === row.id;
                   return (
                     <tr
                       key={row.id}
@@ -1504,29 +1491,26 @@ export function PaymentRequestTable({
                         <button
                           type="button"
                           data-row-menu-trigger
-                          disabled={isVoided || isRowPublishing}
+                          disabled={isVoided}
                           className={rowMenuButtonClass}
                           aria-label={
-                            isRowPublishing
-                              ? `${rowPublishPending?.mode === "republish" ? "Republishing" : "Publishing"} ${row.contactTitle} to Xero`
-                              : isVoided
-                                ? `Voided — row actions not available for ${row.contactTitle}`
-                                : `More options for ${row.contactTitle}`
+                            isVoided
+                              ? `Voided — row actions not available for ${row.contactTitle}`
+                              : `More options for ${row.contactTitle}`
                           }
-                          aria-busy={isRowPublishing ? true : undefined}
                           aria-expanded={rowMenu?.rowId === row.id ? "true" : "false"}
-                          aria-haspopup={isVoided || isRowPublishing ? undefined : "menu"}
+                          aria-haspopup={isVoided ? undefined : "menu"}
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (isVoided || isRowPublishing) return;
+                            if (isVoided) return;
                             toggleRowMenu(row.id, e.currentTarget);
                           }}
                         >
                           <span
-                            className={`material-symbols-outlined text-[22px] leading-none${isRowPublishing ? " animate-spin text-text-link" : ""}`}
+                            className="material-symbols-outlined text-[22px] leading-none"
                             aria-hidden
                           >
-                            {isRowPublishing ? "progress_activity" : "more_vert"}
+                            more_vert
                           </span>
                         </button>
                       </td>
@@ -1569,7 +1553,7 @@ export function PaymentRequestTable({
                   onClick={() => {
                     const id = rowMenu.rowId;
                     setRowMenu(null);
-                    void runRowPublish(id, "publish", onRowPublish);
+                    void runRowPublish(id, onRowPublish);
                   }}
                 >
                   Publish
@@ -1583,7 +1567,7 @@ export function PaymentRequestTable({
                   onClick={() => {
                     const id = rowMenu.rowId;
                     setRowMenu(null);
-                    void runRowPublish(id, "republish", onRowRepublish);
+                    void runRowPublish(id, onRowRepublish);
                   }}
                 >
                   Republish

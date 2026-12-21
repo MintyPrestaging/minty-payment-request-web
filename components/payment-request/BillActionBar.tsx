@@ -127,13 +127,7 @@ export function BillActionBar({
                     void onPublishToXero?.();
                   }}
                 >
-                  {publishPending
-                    ? overflowShowRepublish
-                      ? "Republishing…"
-                      : "Publishing…"
-                    : overflowShowRepublish
-                      ? "Republish"
-                      : "Publish"}
+                  {overflowShowRepublish ? "Republish" : "Publish"}
                 </button>
                 {publishDisabledReason ? (
                   // w-0 + min-w-full: the line wraps to the menu's width instead of widening it.
@@ -191,24 +185,8 @@ export function BillActionBar({
       ) : null}
       {useActionsOverflowMenu ? (
         <>
-          {/* The overflow menu closes the moment Republish is clicked, so the disabled
-              trigger was the only sign anything was happening. Publish is a Xero round
-              trip - say so, in the same words the non-overflow button uses. */}
-          {publishPending ? (
-            <span
-              role="status"
-              aria-live="polite"
-              className="inline-flex items-center gap-1.5 whitespace-nowrap text-sm font-medium text-text-muted"
-            >
-              <span
-                className="material-symbols-outlined animate-spin text-text-link text-[20px] leading-none"
-                aria-hidden
-              >
-                progress_activity
-              </span>
-              {overflowShowRepublish ? "Republishing…" : "Publishing…"}
-            </span>
-          ) : null}
+          {/* While a publish runs the page shows the full-screen publishing overlay (the user,
+              2026-12-21); `publishPending` only holds the trigger. */}
           <button
             ref={btnRef}
             type="button"
@@ -216,7 +194,6 @@ export function BillActionBar({
             disabled={overflowMenuTriggerDisabled || publishPending}
             className={rowMenuButtonClass}
             aria-label="More payment actions"
-            aria-busy={publishPending ? true : undefined}
             aria-expanded={menuOpen ? "true" : "false"}
             aria-haspopup="menu"
             aria-controls={menuOpen ? menuId : undefined}
@@ -248,9 +225,7 @@ export function BillActionBar({
               ? "border-2 border-status-success-ink bg-status-success-bg text-status-success-ink cursor-default"
               : publishDisabled
                 ? "border border-border-default bg-surface-sunk text-text-disabled cursor-not-allowed"
-                : publishPending
-                  ? "border border-border-default bg-surface-card text-text-muted cursor-wait"
-                  : "border border-border-default bg-surface-card text-text-secondary cursor-pointer hover:bg-state-hover focus-visible:outline-border-focus")
+                : "border border-border-default bg-surface-card text-text-secondary cursor-pointer hover:bg-state-hover focus-visible:outline-border-focus")
           }
         >
           {isPublished ? (
@@ -263,8 +238,6 @@ export function BillActionBar({
               </span>
               Published to Xero
             </>
-          ) : publishPending ? (
-            "Publishing…"
           ) : (
             "Publish to Xero"
           )}

@@ -63,7 +63,7 @@ function serve({
   /** `POST /bills/{id}/attachments`. */
   upload?: () => Response;
   /** `POST /bills/{id}/publish/`. */
-  publish?: () => Response;
+  publish?: () => Response | Promise<Response>;
 } = {}) {
   const calls: Call[] = [];
   fetchMock.mockImplementation(async (input, init) => {
@@ -484,6 +484,32 @@ describe("publishing it", () => {
       ),
     );
     expect(calls.some((c) => c.path.endsWith(`/bills/${BILL_ID}/publish/`))).toBe(true);
+  });
+
+  it("covers the page until Xero answers, and lets it go after a refusal too", async () => {
+    // the user, 2026-12-21: the shared full-screen overlay, as Petty Cash's
+    let release: (r: Response) => void = () => undefined;
+    serve({
+      publish: () =>
+        new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+    });
+    show();
+    await loaded();
+
+    await userEvent.click(screen.getByRole("button", { name: "More payment actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Publish" }));
+
+    const overlay = await screen.findByRole("dialog", { name: "Publishing to Xero..." });
+    expect(within(overlay).getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
+    expect(within(overlay).getByText("Please do not close or navigate away.")).toBeInTheDocument();
+
+    release(answer(422, { detail: "Add the invoice attachment to publish this payment request." }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.querySelector("[data-toast-type='error']")).toHaveTextContent(
+      "Add the invoice attachment to publish this payment request.",
+    );
   });
 
   // 2026-11-20 (Save buttons that cover what the screen saves, item 5): a publish sends what is

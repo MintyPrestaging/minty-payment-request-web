@@ -54,7 +54,7 @@ function serve({
   detail?: ReturnType<typeof bill>;
   billAnswer?: () => Response;
   /** `POST /bills/{id}/publish/`. */
-  publish?: () => Response;
+  publish?: () => Response | Promise<Response>;
 } = {}) {
   const calls: Call[] = [];
   fetchMock.mockImplementation(async (input, init) => {
@@ -256,6 +256,34 @@ describe("a settled request opened in the list", () => {
     expect(await screen.findByText("Restored Kee Wah to publish.")).toBeInTheDocument();
     expect(calls.filter((c) => c.path.endsWith(`/bills/${BILL_ID}/publish/`))).toHaveLength(1);
     expect(screen.queryByRole("dialog", { name: /archived in Xero/ })).toBeNull();
+  });
+
+  it("covers the page while it publishes, until Xero answers", async () => {
+    // the user, 2026-12-21: the shared full-screen overlay, as Petty Cash's
+    const paid = bill({
+      id: BILL_ID,
+      status: "paid",
+      contact: "Kee Wah",
+      reference: "PR-0001",
+      attachments: [billAttachment()],
+    });
+    let release: (r: Response) => void = () => undefined;
+    serve({
+      detail: paid,
+      publish: () =>
+        new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+    });
+    showReadonly();
+    await loaded();
+
+    await userEvent.click(screen.getByRole("button", { name: /Publish to Xero/ }));
+
+    const overlay = await screen.findByRole("dialog", { name: "Publishing to Xero..." });
+    expect(within(overlay).getByText("Please do not close or navigate away.")).toBeInTheDocument();
+    release(answer(200, paid));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   // Archived in Xero (the user, 2026-12-11): refused, and the sentence shows in a dialog with OK.
