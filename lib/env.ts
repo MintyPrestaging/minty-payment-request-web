@@ -26,4 +26,6 @@ export const env = {
    * and the landing page's subscription notice (`/api/entities/{id}/subscription-notice`).
    */
   SUBSCRIPTION_API_URL: url(process.env.SUBSCRIPTION_API_URL, "http://localhost:8001"),
+  /** The build, on the usage and error records (ui_event): Vercel's commit, 12 characters. */
+  APP_VERSION: (process.env.APP_VERSION ?? "").trim() || "dev",
 } as const;

@@ -1,5 +1,6 @@
 import type { ReaderStatus } from "@minty/shared/reader";
 import { goToTermsPanel, isTermsOwed, termsPanelUrl } from "@minty/shared/termsOwed";
+import { noteFailure, tabSessionId, uuid } from "@minty/shared/tracker";
 
 import { env } from "./env";
 import { type AuthInfo, getAuth, isTokenExpired, isTokenFresh, redirectToLogin } from "./auth";
@@ -18,6 +19,8 @@ export class ApiError extends Error {
    * now scrubbed of.
    */
   public detail?: string;
+  /** The `X-Request-ID` the refused call was sent with (ui_event, 2026-12-22). */
+  public requestId: string | null = null;
 
   constructor(
     public status: number,
@@ -193,12 +196,23 @@ async function apiResponse(path: string, options: RequestInit = {}): Promise<Res
   const headers = new Headers(options.headers);
   headers.set("Authorization", `Bearer ${auth.token}`);
   headers.set("X-Entity-Id", auth.entityId);
+  // The call's id and this tab's, on the API's error row (ui_event, 2026-12-22); a refusal
+  // carries the id, and the error toast it causes names the call (`noteFailure`).
+  const requestId = uuid();
+  headers.set("X-Request-ID", requestId);
+  headers.set("X-Minty-Session", tabSessionId());
 
   if (!headers.has("Content-Type") && !(options.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(`${API_BASE}/api/v1${path}`, { ...options, headers });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/api/v1${path}`, { ...options, headers });
+  } catch (dropped) {
+    noteFailure(dropped);
+    throw dropped;
+  }
 
   if (!res.ok) {
     if (res.status === 401) {
@@ -243,12 +257,15 @@ async function apiResponse(path: string, options: RequestInit = {}): Promise<Res
     const msg = resolveApiErrorMessage(res.status, rawDetail, res.statusText);
     // `detail` keeps the server's own words for the shape-detectors above;
     // `msg` is the scrubbed copy the user actually reads.
-    throw new ApiError(
+    const refused = new ApiError(
       res.status,
       msg,
       typeof rawDetail === "string" ? rawDetail : JSON.stringify(rawDetail ?? ""),
       body,
     );
+    refused.requestId = requestId;
+    noteFailure(refused);
+    throw refused;
   }
 
   return res;

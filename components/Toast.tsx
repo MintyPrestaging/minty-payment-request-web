@@ -21,6 +21,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { trackErrorToast } from "@minty/shared/tracker";
 import { moduleOffReason } from "@/lib/moduleOff";
 
 export type ToastType = "success" | "error" | "warning" | "info";
@@ -76,6 +77,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       const id = (idRef.current += 1);
       // Payment Request went off mid-session: ModuleOffDialog says so once - no error toast per action.
       if (type === "error" && moduleOffReason() !== null) return id;
+      // An error toast is an `error_shown` usage record, named by the call that failed just
+      // before it (ui_event, 2026-12-22).
+      if (type === "error") trackErrorToast();
       setToasts((prev) => [...prev, { id, message, type }]);
       window.setTimeout(() => dismissToast(id), DEFAULT_DURATION_MS);
       return id;

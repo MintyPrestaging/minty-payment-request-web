@@ -8,6 +8,7 @@ import { ToastProvider } from "@/components/Toast";
 import { ContactLauncher } from "@/components/ui/ContactLauncher";
 import { RetiredDrafts } from "@/components/ui/RetiredDrafts";
 import { SidebarProvider } from "@/components/ui/Sidebar";
+import { UsageTrackerHost } from "@/components/ui/UsageTrackerHost";
 import { ProfilePanel } from "@/features/profile";
 import { SubscriptionsOverviewCard } from "@/features/subscription";
 
@@ -70,6 +71,7 @@ export default function RootLayout({
           <ModuleOffDialog />
         </ToastProvider>
         <SessionExpiredHost />
+        <UsageTrackerHost />
         {/* Auto-saved drafts kept before 2026-12-14 go (no auto-save in Payment Request). */}
         <RetiredDrafts />
       </body>
