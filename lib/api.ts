@@ -551,6 +551,9 @@ export type BillCreatePayload = {
   xero_contact_id?: string;
   /** The invoice reader's signed supplier name: the API adds that supplier on save (2026-11-23). */
   new_contact_token?: string;
+  /** The invoice reader's read the form was filled from: the API keeps what the AI answered beside
+   * what is submitted (the user, 2026-12-23). */
+  ai_read_id?: string;
   description?: string;
   // Always an exact decimal string ("1234.50"), on create and edit alike, to preserve
   // precision end-to-end (owner, 2026-10-26).
@@ -768,7 +771,8 @@ export function fetchMissingAttachments(): Promise<MissingAttachmentsBill[]> {
 /**
  * The invoice reader (`POST /bills/extract/`): the model's suggestions for the new-bill form, as
  * `{suggestions, reason, reader}` (lib/invoiceReader.ts; `reader` = the company's AI reads after
- * it). Multipart field `invoice`; nothing is written but the read's record.
+ * it). Multipart field `invoice`; written: the read's record and, with suggestions, what the AI
+ * answered (`read_id`, sent back with the bill as `ai_read_id`).
  */
 export function extractInvoice(form: FormData, signal: AbortSignal): Promise<unknown> {
   return apiFetch<unknown>("/bills/extract/", { method: "POST", body: form, signal });

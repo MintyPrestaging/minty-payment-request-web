@@ -494,6 +494,31 @@ describe("the invoice reader", () => {
     expect(screen.queryByText(FAILED)).toBeNull();
   });
 
+  it("Confirm sends the read it was filled from, so the API keeps the AI's answer beside it (2026-12-23)", async () => {
+    const seen = serve({ extract: () => json(200, { ...READ, read_id: "read-1" }) });
+    show();
+    await attachAndRead(pdf());
+    await waitFor(() => expect(byId("pr-amount")).toHaveValue("1,200.50"));
+
+    await userEvent.click(submitButton());
+
+    await waitFor(() => expect(seen.submits).toHaveLength(1));
+    expect(seen.submits[0]).toMatchObject({ ai_read_id: "read-1", amount: "1200.50" });
+  });
+
+  it("the read goes with its file: removed, the draft names no read", async () => {
+    const seen = serve({ extract: () => json(200, { ...READ, read_id: "read-1" }) });
+    show();
+    await attachAndRead(pdf());
+    await waitFor(() => expect(byId("pr-amount")).toHaveValue("1,200.50"));
+    await userEvent.click(within(dialog()).getByRole("button", { name: /Remove invoice\.pdf/ }));
+
+    await userEvent.click(within(dialog()).getByRole("button", { name: "Save as Draft" }));
+
+    await waitFor(() => expect(seen.submits).toHaveLength(1));
+    expect(seen.submits[0]).not.toHaveProperty("ai_read_id");
+  });
+
   it("removing the file that was read takes its suggestions with it", async () => {
     serve();
     show();

@@ -98,6 +98,8 @@ import {
   invoiceSpec,
   invoiceState,
   readContact,
+  readIdOf,
+  rememberReadId,
   showedAnything,
   rateMissingText,
   SEVERAL_INVOICES,
@@ -505,10 +507,13 @@ export function PaymentRequestModal({
   // a wrong or poor invoice (the user, 2026-11-24) - warnings only, nothing is stopped: what the
   // read says it may be instead, and the free photo check (no AI) of every photo attached
   const [documentWarning, setDocumentWarning] = useState<DocumentWarning | null>(null);
+  // the read the form was filled from, sent with the bill (the user, 2026-12-23: what the AI
+  // answered is kept beside what is submitted); dropping the suggestions forgets it
+  const [readId, setReadId] = useState<string | null>(null);
   const reader = useDocumentReader<InvoiceSuggestions>({
     field: "invoice",
     latch: INVOICE_LATCH,
-    post: extractInvoice,
+    post: (form, signal) => extractInvoice(form, signal).then(rememberReadId),
     onSuggestions: (suggestions) => {
       const l = latest.current;
       const next = withInvoiceSuggestions(readerNow(), suggestions, {
@@ -518,6 +523,7 @@ export function PaymentRequestModal({
         defaults: l.defaults,
       });
       applyReader(next);
+      setReadId(readIdOf(suggestions));
       const how = exchangeOf(suggestions);
       setExchange(
         how && suggestions.amount?.value ? { how, converted: suggestions.amount.value } : null,
@@ -572,6 +578,7 @@ export function PaymentRequestModal({
     setDocumentWarning(null);
     setAiFilled(false);
     setExchange(null);
+    setReadId(null);
     setRateMissing(null);
     applyReader(withoutSuggestions(readerNow(), invoiceSpec(latest.current.defaults)));
   };
@@ -862,6 +869,7 @@ export function PaymentRequestModal({
         contact: (readContactNow?.name ?? contactName) || undefined,
         xero_contact_id: selectedContact?.xero_contact_id || undefined,
         new_contact_token: readContactNow?.token,
+        ai_read_id: readId ?? undefined,
         description: description || undefined,
         amount: amountStr,
         currency_code: entityCurrency,
@@ -986,6 +994,7 @@ export function PaymentRequestModal({
         contact: readContactNow?.name ?? contactName,
         xero_contact_id: selectedContact?.xero_contact_id || undefined,
         new_contact_token: readContactNow?.token,
+        ai_read_id: readId ?? undefined,
         description,
         amount: amountStr,
         currency_code: entityCurrency,

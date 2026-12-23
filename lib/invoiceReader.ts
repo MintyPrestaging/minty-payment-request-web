@@ -69,6 +69,26 @@ export function rateMissingText(currency: string, code: string | null | undefine
 }
 
 /** A supplier the invoice names and the company lacks: added by the API when the bill is saved. */
+// each answer's read (`read_id`, with suggestions), by its suggestions object - the one the reader
+// hands the form - so only a read whose suggestions the form took is sent back with the bill as
+// `ai_read_id` (the user, 2026-12-23: what the AI answered is kept beside what is submitted)
+const READ_IDS = new WeakMap<object, string>();
+
+/** Note an extract answer's read against its suggestions; the answer is returned as it came. */
+export function rememberReadId(answer: unknown): unknown {
+  if (answer && typeof answer === "object") {
+    const { suggestions, read_id } = answer as { suggestions?: unknown; read_id?: unknown };
+    if (suggestions && typeof suggestions === "object" && typeof read_id === "string" && read_id)
+      READ_IDS.set(suggestions, read_id);
+  }
+  return answer;
+}
+
+/** The read these suggestions came from, or null. */
+export function readIdOf(suggestions: InvoiceSuggestions): string | null {
+  return READ_IDS.get(suggestions) ?? null;
+}
+
 export type NewContact = { name: string; token: string };
 
 /** The form's values the reader may fill (the modal keeps each in its own state). */

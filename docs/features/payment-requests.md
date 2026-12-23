@@ -216,6 +216,13 @@ no-evidence line. Nothing is blocked.
     supplier with the bill (for anyone who may add a bill);
   - typing over the name or picking another supplier drops it. The read creates nothing.
 
+  The read's `read_id` (the user, 2026-12-23) is remembered against the suggestions the form took
+  (`rememberReadId` / `readIdOf` in `lib/invoiceReader.ts`, a WeakMap keyed by the suggestions
+  object, so a stale answer never lends its id) and sent as `ai_read_id` with Save as Draft and
+  Confirm's draft; Confirm's submit then lets the API keep what was submitted beside what the AI
+  answered (minty-payment-request-api's `invoice-reader.md`). Removing the file (dropping the
+  suggestions) forgets it. Nothing on screen changes.
+
   Without a token (an older API) the name is only typed text, and the picker's "+ Add ... as a new
   supplier" offers it. The account is always the closest one the reader finds (minty-shared-py
   v0.13). The bill number is never read. A filled field
