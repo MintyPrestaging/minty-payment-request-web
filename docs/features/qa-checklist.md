@@ -192,9 +192,8 @@ WHERE id = '<id>';` plus `SELECT * FROM pettycashv3.bill_line WHERE bill_id = '<
       success path logs one too, not just the sync tables).
 - [ ] **DB:** Return asks "Return this payment?" before anything is sent, and Void,
       Return and un-return (`returnBill()`) each write one `pettycashv3.bill_audit` row
-      (`voided`, `returned`, `submitted`; fixed 2026-12-23, it was a known gap) - check with
-      `SELECT action, detail FROM pettycashv3.bill_audit WHERE bill_id = '<id>' ORDER BY
-      created_at DESC;`.
+      (`voided`, `returned`, `submitted`; fixed 2026-12-23, it was a known gap). Check with:
+      `SELECT action, detail FROM pettycashv3.bill_audit WHERE bill_id = '<id>';`
 - [ ] **DB:** recording a payment inserts `pettycashv3.payment` (`bill_id`, `amount`,
       `payment_status`, `xero_payment_id`) and a `bill_audit` row; `bill.status` then flips to
       `paid`/`partially_paid` based on the SUM of completed payments — there is no stored
