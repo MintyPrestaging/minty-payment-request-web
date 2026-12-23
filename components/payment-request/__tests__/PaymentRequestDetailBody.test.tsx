@@ -646,12 +646,31 @@ describe("the actions its status allows", () => {
     expect(screen.getByRole("button", { name: "Record payment" })).toBeInTheDocument();
   });
 
+  // prestaging run-through (2026-12-23): Return sent the request back on one click, no question
+  it("asks before Return sends it back, and Cancel sends nothing", async () => {
+    const { calls } = serve();
+    show();
+    await loaded();
+
+    await userEvent.click(screen.getByRole("button", { name: "Return payment request" }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveAccessibleName("Return this payment?");
+    expect(calls.some((c) => c.path.endsWith("/return/"))).toBe(false);
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(calls.some((c) => c.path.endsWith("/return/"))).toBe(false);
+  });
+
   it("sends it back when Return is confirmed", async () => {
     const { calls } = serve();
     show();
     await loaded();
 
     await userEvent.click(screen.getByRole("button", { name: "Return payment request" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Return Payment" }));
 
     await waitFor(() =>
       expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/return/"))).toBe(true),

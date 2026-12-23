@@ -390,7 +390,10 @@ is fresh.
   on its own line under the header below 640 px.
 
 Return / un-return / void go through the same action bar with the backend's transitions;
-`lib/billStatusRollback.ts` keeps the optimistic status honest when a call fails.
+`lib/billStatusRollback.ts` keeps the optimistic status honest when a call fails. Return asks
+first, as Void does (prestaging run-through, 2026-12-23): `ConfirmDialog` "Return this
+payment?" with Cancel / Return Payment, and nothing is sent until it is confirmed. Each of the
+three moves leaves a History row (`returned`, `submitted`, `voided`).
 
 **An archived supplier at publish** (the owner, 2026-12-02 - replaces the decisions doc's C4
 question and its "Map and publish" form; the user, 2026-12-11). Archived in Minty only, the API

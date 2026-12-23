@@ -66,6 +66,7 @@ import { ContactArchivedDialog } from "./ContactArchivedDialog";
 import { OverpaymentWarningModal } from "./OverpaymentWarningModal";
 import { PaymentHistoryListPanel, type PaymentHistoryRow } from "./PaymentHistoryCard";
 import { RecordPaymentModal } from "./RecordPaymentModal";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { RowDeleteConfirmModal } from "./RowDeleteConfirmModal";
 import { AttachmentDeleteConfirmModal } from "./AttachmentDeleteConfirmModal";
 import { UploadInvoiceAttachmentModal } from "./UploadInvoiceAttachmentModal";
@@ -315,6 +316,8 @@ export function PaymentRequestDetailBody({ onBillUpdated }: PaymentRequestDetail
   const [isPublishing, setIsPublishing] = useState(false);
   const [archivedSentence, setArchivedSentence] = useState<string | null>(null);
   const [isReturning, setIsReturning] = useState(false);
+  // Return asks first, as Void does (prestaging run-through, 2026-12-23)
+  const [returnConfirmOpen, setReturnConfirmOpen] = useState(false);
   const [recordPaymentOpen, setRecordPaymentOpen] = useState(false);
   const [recordPaymentReadOnly, setRecordPaymentReadOnly] = useState(false);
   const [deleteBillConfirmOpen, setDeleteBillConfirmOpen] = useState(false);
@@ -1233,6 +1236,7 @@ export function PaymentRequestDetailBody({ onBillUpdated }: PaymentRequestDetail
     setIsReturning(true);
     try {
       const updated = await returnBillApi(requestId, "payment_requested");
+      setReturnConfirmOpen(false);
       setBill(updated);
       onBillUpdated?.();
       bumpAudit();
@@ -1628,7 +1632,7 @@ export function PaymentRequestDetailBody({ onBillUpdated }: PaymentRequestDetail
                   type="button"
                   aria-label="Return payment request"
                   disabled={isReturning || loadingBill || isEditing}
-                  onClick={() => void handleReturn()}
+                  onClick={() => setReturnConfirmOpen(true)}
                   className={returnPaymentRequestButtonClass}
                 >
                   <span
@@ -1762,6 +1766,30 @@ export function PaymentRequestDetailBody({ onBillUpdated }: PaymentRequestDetail
         }}
         onConfirm={executeDeleteBill}
       />
+      <ConfirmDialog
+        open={returnConfirmOpen}
+        zIndex={420}
+        pending={isReturning}
+        onClose={() => {
+          if (!isReturning) setReturnConfirmOpen(false);
+        }}
+        onConfirm={() => void handleReturn()}
+        title="Return this payment?"
+        confirmLabel={isReturning ? "Returning…" : "Return Payment"}
+        confirmVariant="primary"
+      >
+        {bill?.contact?.trim() ? (
+          <>
+            Send{" "}
+            <span className="font-semibold text-text-secondary">
+              &quot;{bill.contact.trim()}&quot;
+            </span>{" "}
+            back? It goes to Returned so it can be fixed and requested again.
+          </>
+        ) : (
+          <>Send this payment back? It goes to Returned so it can be fixed and requested again.</>
+        )}
+      </ConfirmDialog>
       <RecordPaymentModal
         open={recordPaymentOpen}
         onClose={() => {

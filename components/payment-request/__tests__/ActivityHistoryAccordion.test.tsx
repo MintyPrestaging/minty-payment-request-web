@@ -234,6 +234,20 @@ describe("what it shows", () => {
     ]);
   });
 
+  it("says who returned it (2026-12-23)", async () => {
+    fetchMock.mockImplementation(async () =>
+      answer(200, [audit({ id: "a1", action: "returned", detail: "Bill returned" })]),
+    );
+    show();
+    await userEvent.click(header());
+
+    await waitFor(() => expect(list()).toBeInTheDocument());
+    const lines = within(list())
+      .getAllByRole("paragraph")
+      .map((p) => p.textContent);
+    expect(lines).toEqual(["Olive Vine returned"]);
+  });
+
   it("tells a Xero republish from a first publish", async () => {
     fetchMock.mockImplementation(async () =>
       answer(200, [

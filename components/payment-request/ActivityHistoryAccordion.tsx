@@ -76,6 +76,8 @@ const ACTION_MAP: Record<
   submitted: { verb: "submitted", subject: () => "" },
   marked_paid: { verb: "marked as paid", subject: () => "" },
   voided: { verb: "voided", subject: () => "" },
+  // sent back by Return (2026-12-23; the API's POST /bills/<id>/return/)
+  returned: { verb: "returned", subject: () => "" },
   cancelled: { verb: "cancelled", subject: () => "" },
   status_changed: { verb: statusChangedVerb, subject: () => "" },
   published_to_xero: { verb: publishVerb, subject: () => "to Xero" },

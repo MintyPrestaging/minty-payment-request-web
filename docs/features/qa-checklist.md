@@ -190,12 +190,11 @@ WHERE id = '<id>';` plus `SELECT * FROM pettycashv3.bill_line WHERE bill_id = '<
       `xero_bill_sync_line`/`xero_bill_sync_payload`) tracking that round-trip — this is
       separate from `bill_audit`, which also gets an entry on the failure path (confirm the
       success path logs one too, not just the sync tables).
-- [ ] **DB — known gap, confirm before relying on it:** Void and Return/un-return
-      (`returnBill()`) update `pettycashv3.bill.status` directly with **no**
-      `pettycashv3.bill_audit` row — unlike the separate delete-a-bill void path, which does
-      log one. After voiding or returning a bill from this screen, check `SELECT * FROM
-pettycashv3.bill_audit WHERE bill_id = '<id>' ORDER BY created_at DESC;` — if nothing
-      new appears, that's a silent audit-trail gap to report, not expected behaviour.
+- [ ] **DB:** Return asks "Return this payment?" before anything is sent, and Void,
+      Return and un-return (`returnBill()`) each write one `pettycashv3.bill_audit` row
+      (`voided`, `returned`, `submitted`; fixed 2026-12-23, it was a known gap) - check with
+      `SELECT action, detail FROM pettycashv3.bill_audit WHERE bill_id = '<id>' ORDER BY
+      created_at DESC;`.
 - [ ] **DB:** recording a payment inserts `pettycashv3.payment` (`bill_id`, `amount`,
       `payment_status`, `xero_payment_id`) and a `bill_audit` row; `bill.status` then flips to
       `paid`/`partially_paid` based on the SUM of completed payments — there is no stored
