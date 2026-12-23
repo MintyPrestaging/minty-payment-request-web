@@ -331,7 +331,8 @@ here (`@minty/shared/backLink` v0.20). With nothing in this app before it (a lin
 hand-off), it goes to the list, which is also its `href` for a middle-click. The list's tabs and
 filters live in the page, not the address, so the list comes back at its default view.
 
-A **voided** request is always addressed by its id (`pages.request(id, reference, status)` with
+A **voided** request is always addressed by its id (kept on purpose - the user, 2026-12-23, after
+the prestaging run-through asked about the switch; `pages.request(id, reference, status)` with
 `void` / `Voided`; every list link, row click and payment-history link passes the status): void
 bills are left out of the Payment No. uniqueness check, so a live request may reuse it, and the
 by-reference lookup prefers the live one. The detail page keeps a voided request on its id
