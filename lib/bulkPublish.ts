@@ -92,7 +92,11 @@ function messageOf(err: unknown): string {
 export async function publishMany(
   ids: readonly string[],
   publish: (ids: readonly string[]) => Promise<PublishManyAnswer> = publishBills,
-  /** Told as bills are done, whichever way they went (the publishing overlay's count). */
+  /**
+   * Told as answers come back: how many bills are published so far (the publishing overlay's
+   * "N of M published"). A refused bill is never counted (TESTING, 2026-12-24: 28 published read
+   * "29 of 29 published"), so the count ends short of the total when one is refused.
+   */
   onSettled?: (done: number, total: number) => void,
   { sleep = realSleep, now = Date.now }: RetryClock = {},
 ): Promise<BulkPublishResult> {
@@ -117,7 +121,6 @@ export async function publishMany(
           wait = Math.max(wait, seconds);
         } else {
           result.failed.push(...chunk.map((id) => ({ id, message: messageOf(err) })));
-          done += chunk.length;
         }
         onSettled?.(done, ids.length);
         continue;
@@ -137,7 +140,6 @@ export async function publishMany(
           wait = Math.max(wait, DEFAULT_WAIT_SECONDS);
         } else {
           result.failed.push({ id: refusal.id, message: messageOf(err) });
-          done += 1;
         }
       }
       onSettled?.(done, ids.length);
@@ -147,7 +149,6 @@ export async function publishMany(
     const ms = Math.min(Math.max(wait, 1), LONGEST_WAIT_SECONDS) * 1000;
     if (tries >= MOST_TRIES || now() - started + ms > MOST_MS_PER_BILL) {
       result.failed.push(...busy.map((b) => ({ id: b.id, message: messageOf(b.err) })));
-      onSettled?.(ids.length, ids.length);
       break;
     }
     await sleep(ms);

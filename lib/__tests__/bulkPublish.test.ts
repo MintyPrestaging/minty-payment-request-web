@@ -72,6 +72,39 @@ describe("publishMany (2026-12-24)", () => {
     expect(result.filesUploading).toBe(53);
   });
 
+  it("counts only the published bills, so a refused one never reads as published (TESTING, 2026-12-24)", async () => {
+    const counts: [number, number][] = [];
+    await publishMany(
+      ["a", "b", "c"],
+      async () =>
+        answer({
+          published: ["a", "c"],
+          failed: [refusal("b", "account 498 is a system account")],
+        }),
+      (done, total) => counts.push([done, total]),
+    );
+    expect(counts).toEqual([[2, 3]]);
+  });
+
+  it("never counts a bill refused as a whole, nor one given up on as busy", async () => {
+    const { clock } = fakeClock();
+    const counts: [number, number][] = [];
+    await publishMany(
+      ["a", "b"],
+      async (ids) => (ids.length === 2 ? Promise.reject(new ApiError(422, "No.")) : answer()),
+      (done, total) => counts.push([done, total]),
+      clock,
+    );
+    await publishMany(
+      ["c"],
+      async () => answer({ failed: [busyOne("c")] }),
+      (done, total) => counts.push([done, total]),
+      clock,
+    );
+    expect(counts.length).toBeGreaterThan(0);
+    expect(counts.every(([done]) => done === 0)).toBe(true);
+  });
+
   it("lists a restored supplier once however many requests name it", async () => {
     const ids = Array.from({ length: MOST_PER_REQUEST + 1 }, (_, i) => `b${i}`);
     const result = await publishMany(ids, async (chunk) =>
