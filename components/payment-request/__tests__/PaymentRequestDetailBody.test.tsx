@@ -635,6 +635,76 @@ describe("an archived supplier at publish", () => {
   });
 });
 
+// A republish of a bill paid or deleted in Xero (2026-12-24, the bill page only): the API's 409 code
+// opens a dialog that stays until a button is pressed; Republish makes a deleted bill again.
+describe("a bill paid or deleted in Xero", () => {
+  const DELETED =
+    "This payment request was deleted or voided in Xero. Republish it from its page to put it back.";
+  const PAID = "This payment request has a payment in Xero, so Xero won't change it.";
+
+  async function publish() {
+    show();
+    await loaded();
+    await userEvent.click(screen.getByRole("button", { name: "More payment actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Publish" }));
+  }
+
+  const publishCalls = (calls: Call[]) =>
+    calls.filter((c) => c.path.endsWith(`/bills/${BILL_ID}/publish/`));
+
+  it("deleted: asks, stays open on Escape, and Republish sends recreate once", async () => {
+    let answers = 0;
+    const { calls } = serve({
+      publish: () =>
+        (answers += 1) === 1
+          ? answer(409, { detail: DELETED, code: "xero_deleted" })
+          : answer(200, bill({ id: BILL_ID })),
+    });
+    await publish();
+
+    const dialog = await screen.findByRole("alertdialog", { name: "Deleted in Xero" });
+    expect(dialog).toHaveTextContent("This payment request was deleted or voided in Xero.");
+    expect(dialog).toHaveTextContent("Do you want to republish it?");
+    expect(document.querySelector("[data-toast-type='error']")).toBeNull();
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("alertdialog", { name: "Deleted in Xero" })).toBeInTheDocument();
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Republish" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    const sent = publishCalls(calls);
+    expect(sent).toHaveLength(2);
+    expect(sent[0].body).toBeNull();
+    expect(sent[1].body).toEqual({ recreate: true });
+  });
+
+  it("deleted: Cancel sends nothing more", async () => {
+    const { calls } = serve({
+      publish: () => answer(409, { detail: DELETED, code: "xero_deleted" }),
+    });
+    await publish();
+
+    const dialog = await screen.findByRole("alertdialog", { name: "Deleted in Xero" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(publishCalls(calls)).toHaveLength(1);
+  });
+
+  it("paid: the sentence and what to do in Xero, with OK only", async () => {
+    const { calls } = serve({ publish: () => answer(409, { detail: PAID, code: "xero_paid" }) });
+    await publish();
+
+    const dialog = await screen.findByRole("alertdialog", { name: "Paid in Xero" });
+    expect(dialog).toHaveTextContent(PAID);
+    expect(dialog).toHaveTextContent("Remove the payment in Xero first, then republish.");
+    expect(within(dialog).queryByRole("button", { name: "Republish" })).toBeNull();
+    expect(document.querySelector("[data-toast-type='error']")).toBeNull();
+    await userEvent.click(within(dialog).getByRole("button", { name: "OK" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(publishCalls(calls)).toHaveLength(1);
+  });
+});
+
 describe("the actions its status allows", () => {
   it("offers Return and Record Payment on a submitted request", async () => {
     serve();

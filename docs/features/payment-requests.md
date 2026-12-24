@@ -410,7 +410,17 @@ Easy view's `EasyViewDraftDetailBody`) shows the sentence in a one-button dialog
 (`ContactArchivedDialog`, "Not published", OK; minty-web's `ConfirmDialog`) instead of a toast -
 "Kee Wah is archived in Xero, so this wasn't published. Restore it in Xero, or pick another
 contact, then publish again." Another refusal - another active supplier has the Minty-archived
-one's name - is a 409 with the API's sentence, shown as the usual error toast. **The list** (2026-11-19): a row's Publish
+one's name - is a 409 with the API's sentence, shown as the usual error toast. **Paid or deleted in
+Xero** (2026-12-24, the bill page only - the list and Bulk Actions show the API's sentence as before):
+a republish the API refuses with 409 `code` `xero_deleted` or `xero_paid` (`xeroRefusalOf`) opens
+`XeroRefusedDialog` on both bill pages, a dialog that stays until a button is pressed (Escape does
+nothing; `ConfirmDialog`'s `onDismiss`). Deleted or voided in Xero: "Deleted in Xero" - "This payment
+request was deleted or voided in Xero. Do you want to republish it? It goes back into Xero as a new
+bill." with **Republish** / Cancel; Republish publishes again with `{"recreate": true}`
+(`publishBill(id, { recreate: true })`), and the API makes the bill again once, adopting a copy Xero
+already holds. Paid in Xero and changed in Minty: "Paid in Xero" - the API's sentence and "Remove the
+payment in Xero first, then republish." with OK (`e2e/22_publish_paid_or_deleted.spec.ts`).
+**The list** (2026-11-19): a row's Publish
 and Republish publish that bill while the person waits (`PaymentRequestView`'s `publishOne`, the
 detail page's `publishWithRetry`), with its own sentence, the reconnect sentence or the archived one as
 an error toast and the restored suppliers as an info toast. **Bulk Actions' Publish runs in the

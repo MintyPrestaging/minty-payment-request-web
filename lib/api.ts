@@ -737,10 +737,16 @@ export function returnBill(
   });
 }
 
-/** Publish a bill to Xero (single bill). The answer is the bill, plus the supplier the publish restored first. */
-export function publishBill(billId: string): Promise<PublishedBill> {
+/** Publish a bill to Xero (single bill). The answer is the bill, plus the supplier the publish restored first.
+ * `recreate`: the bill page's Republish after a 409 `xero_deleted` - the bill deleted or voided in
+ * Xero is made again (2026-12-24). */
+export function publishBill(
+  billId: string,
+  { recreate = false }: { recreate?: boolean } = {},
+): Promise<PublishedBill> {
   return apiFetch<PublishedBill>(`/bills/${billId}/publish/`, {
     method: "POST",
+    ...(recreate ? { body: JSON.stringify({ recreate: true }) } : {}),
   });
 }
 
@@ -1102,6 +1108,21 @@ export function contactArchivedOf(
       typeof contact?.id === "string" && typeof contact.name === "string"
         ? { id: contact.id, name: contact.name }
         : null,
+  };
+}
+
+/** A republish refused for what the bill is in Xero (2026-12-24): paid there and changed in Minty,
+ * or deleted / voided there (Republish makes it again). */
+export type XeroRefusal = { code: "xero_paid" | "xero_deleted"; sentence: string };
+
+/** The 409 `xero_paid` / `xero_deleted` of a single publish, or null for any other error. */
+export function xeroRefusalOf(err: unknown): XeroRefusal | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const body = err.body as { detail?: unknown; code?: unknown } | null | undefined;
+  if (body?.code !== "xero_paid" && body?.code !== "xero_deleted") return null;
+  return {
+    code: body.code,
+    sentence: typeof body.detail === "string" ? body.detail : err.message,
   };
 }
 

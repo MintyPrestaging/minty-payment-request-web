@@ -37,6 +37,8 @@ export type ConfirmDialogProps = {
   acknowledgeLabel?: ReactNode;
   /** The secondary button's label ("Cancel"; "Go back" where nothing is cancelled). */
   backLabel?: ReactNode;
+  /** Escape, when it should not take the secondary way out (a dialog that stays until answered). */
+  onDismiss?: () => void;
 };
 
 export function ConfirmDialog({
@@ -52,6 +54,7 @@ export function ConfirmDialog({
   acknowledgeOnly = false,
   acknowledgeLabel = "OK",
   backLabel = "Cancel",
+  onDismiss,
 }: ConfirmDialogProps) {
   useEffect(() => {
     if (!open) return;
@@ -75,6 +78,7 @@ export function ConfirmDialog({
         confirmTone={acknowledgeOnly || confirmVariant === "primary" ? "teal" : "red"}
         onConfirm={acknowledgeOnly ? onClose : () => onConfirm?.()}
         onBack={onClose}
+        onDismiss={onDismiss}
       >
         <p>{children}</p>
       </MintyConfirmDialog>

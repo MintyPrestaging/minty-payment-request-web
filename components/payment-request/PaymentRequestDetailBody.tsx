@@ -10,6 +10,9 @@ import { LeaveDialog } from "@/features/subscription/components/InterruptedDialo
 import {
   ApiError,
   contactArchivedOf,
+  publishBill,
+  xeroRefusalOf,
+  type XeroRefusal,
   deleteBill,
   deleteBillAttachment,
   fetchBill,
@@ -64,6 +67,7 @@ import {
 import { InvoiceAttachmentToolbar } from "./InvoiceAttachmentToolbar";
 import { DuplicateBillQuestion, useDuplicateBillQuestion } from "./DuplicateBillDialog";
 import { ContactArchivedDialog } from "./ContactArchivedDialog";
+import { XeroRefusedDialog } from "./XeroRefusedDialog";
 import { OverpaymentWarningModal } from "./OverpaymentWarningModal";
 import { PaymentHistoryListPanel, type PaymentHistoryRow } from "./PaymentHistoryCard";
 import { RecordPaymentModal } from "./RecordPaymentModal";
@@ -317,6 +321,8 @@ export function PaymentRequestDetailBody({ onBillUpdated }: PaymentRequestDetail
   const [isPublishing, setIsPublishing] = useState(false);
   const [isUploadingMissing, setIsUploadingMissing] = useState(false);
   const [archivedSentence, setArchivedSentence] = useState<string | null>(null);
+  // a republish refused for a bill paid or deleted in Xero (2026-12-24): its dialog
+  const [xeroRefusal, setXeroRefusal] = useState<XeroRefusal | null>(null);
   const [isReturning, setIsReturning] = useState(false);
   // Return asks first, as Void does (prestaging run-through, 2026-12-23)
   const [returnConfirmOpen, setReturnConfirmOpen] = useState(false);
@@ -1203,35 +1209,46 @@ export function PaymentRequestDetailBody({ onBillUpdated }: PaymentRequestDetail
     duplicateConfirmed,
   ]);
 
-  const handlePublishToXero = useCallback(async () => {
-    if (!requestId || !bill || isPublishing) return;
-    setIsPublishing(true);
-    try {
-      const updated = await publishWithRetry(requestId);
-      setBill(updated);
-      onBillUpdated?.();
-      bumpAudit();
-      const restored = restoredSentence(updated.restored_contacts);
-      if (restored) showToast(restored, "info");
-    } catch (e) {
-      // the supplier is archived in Xero (the user, 2026-12-11): the sentence in a dialog, not a toast
-      const archived = contactArchivedOf(e);
-      if (archived) {
-        setArchivedSentence(archived.sentence);
-        return;
+  // `asked.recreate`: the Xero dialog's Republish (a click's event never asks it)
+  const handlePublishToXero = useCallback(
+    async (asked?: { recreate?: boolean }) => {
+      if (!requestId || !bill || isPublishing) return;
+      const recreate = asked?.recreate === true;
+      setIsPublishing(true);
+      try {
+        const updated = await publishWithRetry(requestId, (id) => publishBill(id, { recreate }));
+        setBill(updated);
+        onBillUpdated?.();
+        bumpAudit();
+        const restored = restoredSentence(updated.restored_contacts);
+        if (restored) showToast(restored, "info");
+      } catch (e) {
+        // the supplier is archived in Xero (the user, 2026-12-11): the sentence in a dialog, not a toast
+        const archived = contactArchivedOf(e);
+        if (archived) {
+          setArchivedSentence(archived.sentence);
+          return;
+        }
+        // paid or deleted in Xero (2026-12-24): a dialog that stays until answered, not a toast
+        const refused = xeroRefusalOf(e);
+        if (refused) {
+          setXeroRefusal(refused);
+          return;
+        }
+        showToast(
+          isXeroAuthError(e)
+            ? XERO_RECONNECT_MESSAGE
+            : e instanceof ApiError
+              ? e.message
+              : "This payment didn't quite make it over to Xero. Mind trying again?",
+          "error",
+        );
+      } finally {
+        setIsPublishing(false);
       }
-      showToast(
-        isXeroAuthError(e)
-          ? XERO_RECONNECT_MESSAGE
-          : e instanceof ApiError
-            ? e.message
-            : "This payment didn't quite make it over to Xero. Mind trying again?",
-        "error",
-      );
-    } finally {
-      setIsPublishing(false);
-    }
-  }, [requestId, bill, isPublishing, bumpAudit, onBillUpdated, showToast]);
+    },
+    [requestId, bill, isPublishing, bumpAudit, onBillUpdated, showToast],
+  );
 
   /**
    * Upload again (2026-12-24): a published request whose files Xero never got (Xero's rate limit,
@@ -1879,6 +1896,15 @@ export function PaymentRequestDetailBody({ onBillUpdated }: PaymentRequestDetail
       <ContactArchivedDialog
         sentence={archivedSentence}
         onClose={() => setArchivedSentence(null)}
+      />
+      <XeroRefusedDialog
+        refusal={xeroRefusal}
+        pending={isPublishing}
+        onRepublish={() => {
+          setXeroRefusal(null);
+          void handlePublishToXero({ recreate: true });
+        }}
+        onClose={() => setXeroRefusal(null)}
       />
       {/* the full-screen overlay while it publishes, as Petty Cash's (the user, 2026-12-21) */}
       <PublishingOverlay

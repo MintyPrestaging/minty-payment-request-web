@@ -21,6 +21,7 @@ import {
   restoredSentence,
   uploadBillAttachments,
   uploadPaymentAttachment,
+  xeroRefusalOf,
 } from "@/lib/api";
 import { getAuth, setAuth } from "@/lib/auth";
 import { env } from "@/lib/env";
@@ -358,6 +359,27 @@ describe("a publish that restored an archived supplier first (the owner, 2026-12
         { id: "c", name: "Wing On" },
       ]),
     ).toBe("Restored Kee Wah, Sam's Fish and Wing On to publish.");
+  });
+
+  it("sends recreate only when asked (Republish after a bill deleted in Xero)", async () => {
+    fetchMock.mockImplementation(async () => answer(200, bill({ id: "b-1" })));
+    await publishBill("b-1");
+    await publishBill("b-1", { recreate: true });
+    const [first, second] = fetchMock.mock.calls.map(([, init]) => init);
+    expect(first?.body ?? null).toBeNull();
+    expect(JSON.parse(String(second?.body))).toEqual({ recreate: true });
+  });
+
+  it("reads a 409 xero_paid / xero_deleted as the refusal, anything else as none", async () => {
+    fetchMock.mockResolvedValueOnce(answer(409, { detail: "Deleted.", code: "xero_deleted" }));
+    const deleted = await publishBill("b-1").catch((e: unknown) => e);
+    expect(xeroRefusalOf(deleted)).toEqual({ code: "xero_deleted", sentence: "Deleted." });
+    fetchMock.mockResolvedValueOnce(answer(409, { detail: "Paid.", code: "xero_paid" }));
+    const paid = await publishBill("b-1").catch((e: unknown) => e);
+    expect(xeroRefusalOf(paid)).toEqual({ code: "xero_paid", sentence: "Paid." });
+    fetchMock.mockResolvedValueOnce(answer(409, { detail: "x", code: "contact_archived" }));
+    expect(xeroRefusalOf(await publishBill("b-1").catch((e: unknown) => e))).toBeNull();
+    expect(xeroRefusalOf(new Error("x"))).toBeNull();
   });
 
   it("shows any refusal as its own sentence", async () => {

@@ -5,6 +5,9 @@ import type { ThemedSelectOption } from "@/components/ThemedSelect";
 import {
   ApiError,
   contactArchivedOf,
+  publishBill,
+  xeroRefusalOf,
+  type XeroRefusal,
   dedupeEntityBillContactsForPicker,
   fetchBill,
   fetchEntityBillAccounts,
@@ -29,6 +32,7 @@ import {
 } from "@/lib/paymentRequestBillMap";
 import { BillActionBar } from "./BillActionBar";
 import { ContactArchivedDialog } from "./ContactArchivedDialog";
+import { XeroRefusedDialog } from "./XeroRefusedDialog";
 import { useToast } from "@/components/Toast";
 import {
   EasyViewDetailedInformationSkeleton,
@@ -373,6 +377,8 @@ export function EasyViewReadonlyBillDetailBody({
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [isPublishing, setIsPublishing] = useState(false);
   const [archivedSentence, setArchivedSentence] = useState<string | null>(null);
+  // a republish refused for a bill paid or deleted in Xero (2026-12-24): its dialog
+  const [xeroRefusal, setXeroRefusal] = useState<XeroRefusal | null>(null);
   const { showToast } = useToast();
 
   useEffect(() => {
@@ -436,35 +442,46 @@ export function EasyViewReadonlyBillDetailBody({
     return false;
   }, [fullBill, isPublishing, voidBillPending, isViewOnly, billStatusNorm, isElevated]);
 
-  const handlePublishToXero = useCallback(async () => {
-    setIsPublishing(true);
-    try {
-      const updated = await publishWithRetry(billId);
-      setFullBill(updated);
-      const d = billToDetailedInfo(updated);
-      setDetail({ ...d, accountCode: enrichAccountCodeWithOptions(d.accountCode, []) });
-      onBillUpdated?.();
-      const restored = restoredSentence(updated.restored_contacts);
-      if (restored) showToast(restored, "info");
-    } catch (e) {
-      // the supplier is archived in Xero (the user, 2026-12-11): the sentence in a dialog, not a toast
-      const archived = contactArchivedOf(e);
-      if (archived) {
-        setArchivedSentence(archived.sentence);
-        return;
+  // `asked.recreate`: the Xero dialog's Republish
+  const handlePublishToXero = useCallback(
+    async (asked?: { recreate?: boolean }) => {
+      const recreate = asked?.recreate === true;
+      setIsPublishing(true);
+      try {
+        const updated = await publishWithRetry(billId, (id) => publishBill(id, { recreate }));
+        setFullBill(updated);
+        const d = billToDetailedInfo(updated);
+        setDetail({ ...d, accountCode: enrichAccountCodeWithOptions(d.accountCode, []) });
+        onBillUpdated?.();
+        const restored = restoredSentence(updated.restored_contacts);
+        if (restored) showToast(restored, "info");
+      } catch (e) {
+        // the supplier is archived in Xero (the user, 2026-12-11): the sentence in a dialog, not a toast
+        const archived = contactArchivedOf(e);
+        if (archived) {
+          setArchivedSentence(archived.sentence);
+          return;
+        }
+        // paid or deleted in Xero (2026-12-24): a dialog that stays until answered, not a toast
+        const refused = xeroRefusalOf(e);
+        if (refused) {
+          setXeroRefusal(refused);
+          return;
+        }
+        showToast(
+          isXeroAuthError(e)
+            ? XERO_RECONNECT_MESSAGE
+            : e instanceof ApiError
+              ? e.message
+              : "This payment didn't quite make it over to Xero. Mind trying again?",
+          "error",
+        );
+      } finally {
+        setIsPublishing(false);
       }
-      showToast(
-        isXeroAuthError(e)
-          ? XERO_RECONNECT_MESSAGE
-          : e instanceof ApiError
-            ? e.message
-            : "This payment didn't quite make it over to Xero. Mind trying again?",
-        "error",
-      );
-    } finally {
-      setIsPublishing(false);
-    }
-  }, [billId, onBillUpdated, showToast]);
+    },
+    [billId, onBillUpdated, showToast],
+  );
 
   if (loading) {
     return (
@@ -505,6 +522,15 @@ export function EasyViewReadonlyBillDetailBody({
             <ContactArchivedDialog
               sentence={archivedSentence}
               onClose={() => setArchivedSentence(null)}
+            />
+            <XeroRefusedDialog
+              refusal={xeroRefusal}
+              pending={isPublishing}
+              onRepublish={() => {
+                setXeroRefusal(null);
+                void handlePublishToXero({ recreate: true });
+              }}
+              onClose={() => setXeroRefusal(null)}
             />
             {/* the full-screen overlay while it publishes, as Petty Cash's (the user, 2026-12-21) */}
             <PublishingOverlay
