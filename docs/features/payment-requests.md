@@ -388,7 +388,9 @@ is fresh.
   name. It starts collapsed; opening it scrolls the section into view, closing it scrolls
   back to where the page was. A failed read says so ("I couldn't load the history…") with
   Try again, never "No activity yet". The header's status badge sits after the title, and
-  on its own line under the header below 640 px.
+  on its own line under the header below 640 px. The title is never cut: the company's side gives
+  way (its name truncates), as in Petty Cash and minty-web, and below 640 px this page's title
+  reads "Request Details" (prestaging run-through, 2026-12-23: it was cut to "Pa…").
 
 Return / un-return / void go through the same action bar with the backend's transitions;
 `lib/billStatusRollback.ts` keeps the optimistic status honest when a call fails. Return asks

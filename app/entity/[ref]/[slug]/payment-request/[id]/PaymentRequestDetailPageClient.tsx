@@ -43,6 +43,7 @@ export function PaymentRequestDetailPageClient() {
     <div className="flex min-h-dvh min-h-screen min-w-0 max-w-full flex-col overflow-x-clip bg-surface-card">
       <Header
         title="Payment Request Details"
+        shortTitle="Request Details"
         showLogo={false}
         brandHref={null}
         backHref={pages.list}

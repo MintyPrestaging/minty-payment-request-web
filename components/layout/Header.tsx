@@ -7,6 +7,8 @@ import { ViewerBadge } from "@/components/ui/ViewerBadge";
 
 type HeaderProps = {
   title?: string;
+  /** What the title says on a phone (< 640px) when the full one does not fit there. */
+  shortTitle?: string;
   showLogo?: boolean;
   brandHref?: string | null;
   /**
@@ -27,8 +29,26 @@ type HeaderProps = {
   noBorder?: boolean;
 };
 
+/**
+ * The page's name, kept whole (prestaging run-through, 2026-12-23: the company's side kept its
+ * width and a 360px phone cut the title to "Payment R…" / "Pa…"). The rule Petty Cash and
+ * minty-web follow: the way back and the name stay whole; the company's side gives way.
+ */
+function TitleText({ title, shortTitle }: { title: string; shortTitle?: string }) {
+  const text =
+    "cursor-default whitespace-nowrap text-base font-semibold text-text-primary sm:text-lg";
+  if (!shortTitle) return <span className={`shrink-0 ${text}`}>{title}</span>;
+  return (
+    <>
+      <span className={`shrink-0 sm:hidden ${text}`}>{shortTitle}</span>
+      <span className={`hidden shrink-0 sm:inline ${text}`}>{title}</span>
+    </>
+  );
+}
+
 export function Header({
   title = "Payment Request",
+  shortTitle,
   showLogo = false,
   brandHref,
   backHref,
@@ -55,18 +75,16 @@ export function Header({
           className="h-9 w-9 shrink-0 object-contain sm:h-10 sm:w-10"
         />
       ) : null}
-      <span className="min-w-0 cursor-default truncate text-base font-semibold text-text-primary sm:text-lg">
-        {title}
-      </span>
+      <TitleText title={title} shortTitle={shortTitle} />
     </>
   );
 
   const leftSection =
     showBack && backHref ? (
-      <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-2 sm:gap-3">
+      <div className="flex shrink-0 flex-nowrap items-center gap-2 sm:gap-3">
         {/* The way back, the same in every app (@minty/shared's HeaderBack, 2026-11-27). */}
         <HeaderBack href={backHref} label={backLabel} />
-        <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           {showLogo ? (
             <Image
               src="/minty-mark.png"
@@ -77,14 +95,12 @@ export function Header({
               className="h-9 w-9 shrink-0 object-contain sm:h-10 sm:w-10"
             />
           ) : null}
-          <span className="min-w-0 cursor-default truncate text-base font-semibold text-text-primary sm:text-lg">
-            {title}
-          </span>
+          <TitleText title={title} shortTitle={shortTitle} />
           {titleActions ? <div className="flex shrink-0 items-center">{titleActions}</div> : null}
         </div>
       </div>
     ) : homeHref ? (
-      <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+      <div className="flex shrink-0 items-center gap-2 sm:gap-3">
         {showLogo ? (
           <Link href={homeHref} className="shrink-0">
             <Image
@@ -97,13 +113,11 @@ export function Header({
             />
           </Link>
         ) : null}
-        <span className="min-w-0 cursor-default truncate text-base font-semibold text-text-primary sm:text-lg">
-          {title}
-        </span>
+        <TitleText title={title} shortTitle={shortTitle} />
         {titleActions ? <div className="flex shrink-0 items-center">{titleActions}</div> : null}
       </div>
     ) : (
-      <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">{brand}</div>
+      <div className="flex shrink-0 items-center gap-2 sm:gap-3">{brand}</div>
     );
 
   return (
@@ -111,11 +125,7 @@ export function Header({
       className={`bg-surface-card ${noBorder ? "" : "border-b border-border-default"} ${suppressTopSafeArea ? "" : "pt-[env(safe-area-inset-top,0px)]"}`}
     >
       <div className="mx-auto flex w-full max-w-[1920px] flex-row flex-wrap items-center justify-between gap-2 px-4 py-3 sm:flex-nowrap sm:gap-3 sm:px-6 sm:py-4">
-        <div
-          className={`flex min-w-0 min-h-10 items-center sm:min-h-0 ${statusBadge ? "flex-1 sm:flex-initial" : "flex-1"}`}
-        >
-          {leftSection}
-        </div>
+        <div className="flex min-h-10 shrink-0 items-center sm:min-h-0">{leftSection}</div>
         {/* Rendered once (it reads the bill): on a phone the row has no room for it beside the
             way back, so it takes its own line under the row; from sm it sits after the title. */}
         {statusBadge ? (
@@ -123,9 +133,8 @@ export function Header({
             {statusBadge}
           </div>
         ) : null}
-        <div
-          className={`flex min-w-0 shrink-0 items-center justify-end gap-1.5 sm:gap-3 ${statusBadge ? "ml-auto" : ""}`}
-        >
+        {/* The company's side gives way (the name truncates); the title beside it stays whole. */}
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 sm:gap-3">
           <HeaderCompany name={companyName} />
           {/* The sidebar's two doors (components/ui/Sidebar.tsx, copied from minty-web): the
               initials open My Profile, the ≡ the menu. The menu's Logout is the app's. */}

@@ -185,6 +185,8 @@ WHERE id = '<id>';` plus `SELECT * FROM pettycashv3.bill_line WHERE bill_id = '<
       history).
 - [ ] At a width below 640 px, the status badge sits on its own line under the header title
       (not crowding it).
+- [ ] At 360 px the header title is whole ("Payment Request" on the list, "Request Details"
+      on a request); only the company name truncates.
 - [ ] **DB:** Publish/Republish flips `pettycashv3.bill.published` (success → `'published'`,
       failure → `'failed'`) and writes a full `pettycashv3.xero_bill_sync` row (plus
       `xero_bill_sync_line`/`xero_bill_sync_payload`) tracking that round-trip — this is
