@@ -19,16 +19,17 @@ import {
   fetchPayments,
   isDuplicateBillReferenceError,
   isXeroAuthError,
-  publishBill,
   restoredSentence,
   returnBill as returnBillApi,
   updateBill,
+  uploadMissingXeroFiles,
   XERO_RECONNECT_MESSAGE,
   type BillAttachment,
   type BillDetail,
   type EntityBillContact,
   type PaymentItem,
 } from "@/lib/api";
+import { publishWithRetry } from "@/lib/bulkPublish";
 import type { ThemedSelectOption } from "@/components/ThemedSelect";
 import { useEntityCurrency, useEntityCurrencyDecimals } from "@/lib/entityCurrency";
 import { formatAmount, formatMoney, isWithinAmountLimits, parseAmount } from "@minty/shared/money";
@@ -314,6 +315,7 @@ export function PaymentRequestDetailBody({ onBillUpdated }: PaymentRequestDetail
     useState<DetailSubmitFieldErrors | null>(null);
 
   const [isPublishing, setIsPublishing] = useState(false);
+  const [isUploadingMissing, setIsUploadingMissing] = useState(false);
   const [archivedSentence, setArchivedSentence] = useState<string | null>(null);
   const [isReturning, setIsReturning] = useState(false);
   // Return asks first, as Void does (prestaging run-through, 2026-12-23)
@@ -1205,7 +1207,7 @@ export function PaymentRequestDetailBody({ onBillUpdated }: PaymentRequestDetail
     if (!requestId || !bill || isPublishing) return;
     setIsPublishing(true);
     try {
-      const updated = await publishBill(requestId);
+      const updated = await publishWithRetry(requestId);
       setBill(updated);
       onBillUpdated?.();
       bumpAudit();
@@ -1230,6 +1232,36 @@ export function PaymentRequestDetailBody({ onBillUpdated }: PaymentRequestDetail
       setIsPublishing(false);
     }
   }, [requestId, bill, isPublishing, bumpAudit, onBillUpdated, showToast]);
+
+  /**
+   * Upload again (2026-12-24): a published request whose files Xero never got (Xero's rate limit,
+   * during bulk publish) sends only those; the invoice is not sent again.
+   */
+  const handleUploadMissing = useCallback(async () => {
+    if (!requestId || isUploadingMissing) return;
+    setIsUploadingMissing(true);
+    try {
+      const updated = await uploadMissingXeroFiles(requestId);
+      setBill(updated);
+      onBillUpdated?.();
+      bumpAudit();
+      const left = updated.xero_files_missing ?? 0;
+      if (left === 0) showToast("The files are in Xero now.", "success");
+      else
+        showToast(`${attachmentsWord(left)} still didn't upload. Try again in a minute.`, "error");
+    } catch (e) {
+      showToast(
+        isXeroAuthError(e)
+          ? XERO_RECONNECT_MESSAGE
+          : e instanceof ApiError
+            ? e.message
+            : "The files didn't quite make it over to Xero. Mind trying again?",
+        "error",
+      );
+    } finally {
+      setIsUploadingMissing(false);
+    }
+  }, [requestId, isUploadingMissing, bumpAudit, onBillUpdated, showToast]);
 
   const handleReturn = useCallback(async () => {
     if (!requestId || !bill || isReturning) return;
@@ -1528,6 +1560,27 @@ export function PaymentRequestDetailBody({ onBillUpdated }: PaymentRequestDetail
             overflowVoidDisabled={actionOverflowVoidDisabled}
             isDraftBill={billIsDraft}
           />
+          {bill?.published === "published" && (bill.xero_files_missing ?? 0) > 0 ? (
+            <div
+              role="status"
+              className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-status-warning-bg bg-status-warning-bg px-4 py-3 text-sm text-status-warning-ink"
+            >
+              <p className="min-w-0 flex-1 basis-56">
+                Published, but {attachmentsWord(bill.xero_files_missing ?? 0)} didn&apos;t upload to
+                Xero.
+              </p>
+              {isElevated && !isViewOnly && !isEditing ? (
+                <button
+                  type="button"
+                  onClick={() => void handleUploadMissing()}
+                  disabled={isUploadingMissing}
+                  className={paymentRequestDetailCancelButtonClass}
+                >
+                  {isUploadingMissing ? "Uploading…" : "Upload again"}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
         <div className="flex h-full min-h-0 min-w-0 max-lg:order-3 flex-col lg:order-none lg:col-start-1 lg:row-start-2">
           <InvoiceAttachmentPreview
@@ -1849,4 +1902,9 @@ export function PaymentRequestDetailBody({ onBillUpdated }: PaymentRequestDetail
       />
     </>
   );
+}
+
+/** "1 attachment", "3 attachments". */
+function attachmentsWord(count: number): string {
+  return count === 1 ? "1 attachment" : `${count} attachments`;
 }

@@ -433,6 +433,23 @@ until the publish ends; a second publish asked for while one runs sends nothing
 (`PaymentRequestView`'s `publishRunning`). The old busy states - the "Publishing…" button and status
 line, the row's spinning ⋮ - are gone.
 
+**Xero's limit (2026-12-24):** Xero allows an organisation 60 calls a minute and 5 at once, and a first
+publish spends about 6, so bulk publishes lost bills and files (23 Dec). `publishEach` now sends **2
+bills at a time** (`PUBLISH_POOL`), and every publish - the list's and the detail page's Publish
+and the easy view's "Publish to Xero" - goes through `publishWithRetry`: a 429, or a 503 that
+carries `Retry-After` (the API's busy Xero; minty-payment-request-api exposes the header to the
+browser), is sent again after that wait (20 s when a 429 names none; at most 60 s a wait), up to 5
+tries and 4 minutes a bill. Only then does it count as not published, with the API's busy sentence.
+Any other refusal is told at once, as before. The overlay keeps counting bills, not tries.
+
+**Files missing in Xero (2026-12-24):** a published request whose files Xero never got
+(`xero_files_missing` on the bill) shows, under the payment actions, "Published, but 1 attachment
+didn't upload to Xero." (or "3 attachments"). Those who may publish also get **Upload again**
+(`uploadMissingXeroFiles`: `POST /bills/{id}/xero/attachments/`), which sends only the missing
+files and never the invoice. The notice goes once Xero has them, with the toast "The files are in
+Xero now."; a file still refused keeps it ("1 attachment still didn't upload. Try again in a
+minute.").
+
 ## No auto-save (the user, 2026-12-14)
 
 Nothing typed in a bill form is kept in the browser. **A draft is only what Save as Draft writes**:

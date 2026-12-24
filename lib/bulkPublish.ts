@@ -27,16 +27,80 @@ export type BulkPublishResult = {
 
 const NOT_SENT = "This payment didn't quite make it over to Xero. Mind trying again?";
 
+/**
+ * Xero allows an organisation 60 calls a minute and 5 at once, and a first publish spends about 6
+ * (2026-12-24: bulk publish lost bills and files to Xero's limit). So the list sends 2 bills at a
+ * time, and a bill Xero is busy for is sent again after the wait the API names (`Retry-After`),
+ * up to 5 tries and 4 minutes a bill, before it counts as not published.
+ */
+export const PUBLISH_POOL = 2;
+const DEFAULT_WAIT_SECONDS = 20;
+const LONGEST_WAIT_SECONDS = 60;
+const MOST_TRIES = 5;
+const MOST_MS_PER_BILL = 4 * 60_000;
+
+export type RetryClock = {
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+};
+
+const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Seconds to wait before sending a busy bill again; null when the refusal is not "busy". */
+export function busyWaitSeconds(err: unknown): number | null {
+  if (!(err instanceof ApiError)) return null;
+  if (err.status === 429) return err.retryAfter ?? DEFAULT_WAIT_SECONDS;
+  // a 503 with a wait is a busy Xero; one without (Xero didn't answer) is told at once
+  if (err.status === 503 && err.retryAfter !== null) return err.retryAfter;
+  return null;
+}
+
+/**
+ * Publishes one bill, waiting out a busy Xero by itself (the detail page's Publish and each bill
+ * of a bulk publish). Any other refusal, or busy past the limits, is thrown as it came.
+ */
+export async function publishWithRetry<T = PublishedBill>(
+  id: string,
+  publish: (id: string) => Promise<T> = publishBill as unknown as (id: string) => Promise<T>,
+  { sleep = realSleep, now = Date.now }: RetryClock = {},
+): Promise<T> {
+  const started = now();
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await publish(id);
+    } catch (err) {
+      const wait = busyWaitSeconds(err);
+      if (wait === null || tries >= MOST_TRIES) throw err;
+      const ms = Math.min(Math.max(wait, 1), LONGEST_WAIT_SECONDS) * 1000;
+      if (now() - started + ms > MOST_MS_PER_BILL) throw err;
+      await sleep(ms);
+    }
+  }
+}
+
 export async function publishEach(
   ids: readonly string[],
   publish: (id: string) => Promise<Partial<PublishedBill> | unknown> = publishBill,
-  /** Told as each answer comes back, whichever way it went (the publishing overlay's count). */
+  /** Told as each bill is done, whichever way it went (the publishing overlay's count). */
   onSettled?: (done: number, total: number) => void,
+  clock: RetryClock = {},
 ): Promise<BulkPublishResult> {
   let done = 0;
-  const answers = await Promise.allSettled(
-    ids.map((id) => publish(id).finally(() => onSettled?.((done += 1), ids.length))),
-  );
+  let next = 0;
+  const answers: PromiseSettledResult<unknown>[] = new Array(ids.length);
+  const worker = async () => {
+    while (next < ids.length) {
+      const i = next;
+      next += 1;
+      try {
+        answers[i] = { status: "fulfilled", value: await publishWithRetry(ids[i], publish, clock) };
+      } catch (reason) {
+        answers[i] = { status: "rejected", reason };
+      }
+      onSettled?.((done += 1), ids.length);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PUBLISH_POOL, ids.length) }, worker));
   const result: BulkPublishResult = { published: [], restored: [], failed: [] };
   const seen = new Set<string>();
   answers.forEach((answer, i) => {

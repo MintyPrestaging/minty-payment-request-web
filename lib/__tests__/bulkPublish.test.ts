@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError, XERO_RECONNECT_MESSAGE } from "@/lib/api";
-import { failedSummary, publishEach } from "@/lib/bulkPublish";
+import {
+  busyWaitSeconds,
+  failedSummary,
+  PUBLISH_POOL,
+  publishEach,
+  publishWithRetry,
+} from "@/lib/bulkPublish";
 
 const restored = (...contacts: { id: string; name: string }[]) => ({ restored_contacts: contacts });
 
@@ -99,5 +105,148 @@ describe("failedSummary", () => {
     expect(failedSummary([{ id: "a", message: "No account code." }])).toBe(
       "1 payment request wasn't published. No account code.",
     );
+  });
+});
+
+/** A busy Xero's 503, as the API sends it (2026-12-24): its sentence and the wait. */
+function busy(seconds: number | null = 20, status = 503): ApiError {
+  const err = new ApiError(status, "Xero is busy just now. Wait a minute, then publish again.");
+  err.retryAfter = seconds;
+  return err;
+}
+
+/** A clock that never really waits: each sleep moves time on and is recorded. */
+function fakeClock() {
+  let t = 0;
+  const slept: number[] = [];
+  return {
+    slept,
+    clock: {
+      now: () => t,
+      sleep: async (ms: number) => {
+        slept.push(ms);
+        t += ms;
+      },
+    },
+  };
+}
+
+describe("publishEach and Xero's limit (2026-12-24)", () => {
+  it("sends at most 2 bills at a time", async () => {
+    let running = 0;
+    let most = 0;
+    const result = await publishEach(["a", "b", "c", "d", "e"], async () => {
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((r) => setTimeout(r, 5));
+      running -= 1;
+      return {};
+    });
+    expect(most).toBe(PUBLISH_POOL);
+    expect(PUBLISH_POOL).toBe(2);
+    expect(result.published).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("sends a busy bill again after the wait the API names, and never calls it a failure", async () => {
+    const { slept, clock } = fakeClock();
+    const tries: Record<string, number> = {};
+    const counts: number[] = [];
+    const result = await publishEach(
+      ["a", "b"],
+      async (id) => {
+        tries[id] = (tries[id] ?? 0) + 1;
+        if (id === "b" && tries[id] < 3) throw busy(7);
+        return {};
+      },
+      (done) => counts.push(done),
+      clock,
+    );
+    expect(result.published).toEqual(["a", "b"]);
+    expect(result.failed).toEqual([]);
+    expect(tries.b).toBe(3);
+    expect(slept).toEqual([7000, 7000]);
+    expect(counts).toEqual([1, 2]); // one count a bill, not a try
+  });
+
+  it("waits 20 s for a 429 that names no wait", async () => {
+    const { slept, clock } = fakeClock();
+    let first = true;
+    await publishWithRetry(
+      "a",
+      async () => {
+        if (first) {
+          first = false;
+          throw busy(null, 429);
+        }
+        return {};
+      },
+      clock,
+    );
+    expect(slept).toEqual([20_000]);
+  });
+
+  it("gives up after 5 tries and reports Xero's busy sentence", async () => {
+    const { slept, clock } = fakeClock();
+    let tries = 0;
+    const result = await publishEach(
+      ["a"],
+      async () => {
+        tries += 1;
+        throw busy(5);
+      },
+      undefined,
+      clock,
+    );
+    expect(tries).toBe(5);
+    expect(slept).toHaveLength(4);
+    expect(result.failed).toEqual([
+      { id: "a", message: "Xero is busy just now. Wait a minute, then publish again." },
+    ]);
+  });
+
+  it("gives up rather than wait past 4 minutes for one bill", async () => {
+    const { slept, clock } = fakeClock();
+    await expect(
+      publishWithRetry(
+        "a",
+        async () => {
+          throw busy(60);
+        },
+        clock,
+      ),
+    ).rejects.toBeInstanceOf(ApiError);
+    expect(slept.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(4 * 60_000);
+  });
+
+  it("tells any other refusal at once, without waiting", async () => {
+    const { slept, clock } = fakeClock();
+    const unreachable = new ApiError(503, "Xero didn't answer. Try again in a moment."); // no wait
+    await expect(
+      publishWithRetry(
+        "a",
+        async () => {
+          throw unreachable;
+        },
+        clock,
+      ),
+    ).rejects.toBe(unreachable);
+    await expect(
+      publishWithRetry(
+        "a",
+        async () => {
+          throw new ApiError(409, "This payment request is being published already.");
+        },
+        clock,
+      ),
+    ).rejects.toBeInstanceOf(ApiError);
+    expect(slept).toEqual([]);
+  });
+
+  it("reads which refusals are busy", () => {
+    expect(busyWaitSeconds(busy(12))).toBe(12);
+    expect(busyWaitSeconds(busy(null, 429))).toBe(20);
+    expect(busyWaitSeconds(busy(null, 503))).toBeNull();
+    expect(busyWaitSeconds(new ApiError(422, "No lines."))).toBeNull();
+    expect(busyWaitSeconds(new Error("offline"))).toBeNull();
   });
 });

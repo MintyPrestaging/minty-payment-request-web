@@ -21,6 +21,8 @@ export class ApiError extends Error {
   public detail?: string;
   /** The `X-Request-ID` the refused call was sent with (ui_event, 2026-12-22). */
   public requestId: string | null = null;
+  /** Seconds the API asks to wait before trying again (`Retry-After`, a busy Xero's 503; 2026-12-24). */
+  public retryAfter: number | null = null;
 
   constructor(
     public status: number,
@@ -264,11 +266,18 @@ async function apiResponse(path: string, options: RequestInit = {}): Promise<Res
       body,
     );
     refused.requestId = requestId;
+    refused.retryAfter = secondsOf(res.headers.get("Retry-After"));
     noteFailure(refused);
     throw refused;
   }
 
   return res;
+}
+
+/** `Retry-After` in seconds; a date or nonsense reads as none. */
+function secondsOf(header: string | null): number | null {
+  if (!header || !/^\d+$/.test(header.trim())) return null;
+  return Number(header.trim());
 }
 
 function resolveBackendFileUrl(url: string): string {
@@ -505,6 +514,8 @@ export type BillDetail = BillListItem & {
   updated_at: string;
   attachments: BillAttachment[];
   line_items: LineItem[];
+  /** A published bill's files Xero still lacks (2026-12-24); 0 otherwise. */
+  xero_files_missing?: number;
 };
 
 export type LineItem = {
@@ -725,6 +736,14 @@ export function publishBill(billId: string): Promise<PublishedBill> {
   return apiFetch<PublishedBill>(`/bills/${billId}/publish/`, {
     method: "POST",
   });
+}
+
+/**
+ * "Upload again": sends a published bill's files Xero still lacks, adopting any Xero already has
+ * under the bill's file name; never sends the invoice again (2026-12-24). Answers the bill.
+ */
+export function uploadMissingXeroFiles(billId: string): Promise<BillDetail> {
+  return apiFetch<BillDetail>(`/bills/${billId}/xero/attachments/`, { method: "POST" });
 }
 
 // ── Attachments ──────────────────────────────────────────────────────

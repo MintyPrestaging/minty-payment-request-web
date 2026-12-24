@@ -497,13 +497,15 @@ describe("bulk Publish", () => {
     expect(within(overlay).getByText("0 of 3 published")).toBeInTheDocument();
     expect(within(overlay).getByText("Please do not close or navigate away.")).toBeInTheDocument();
 
-    // a second Bulk Publish while the first runs sends nothing more
+    // a second Bulk Publish while the first runs sends nothing more; and 2 bills at a time, as
+    // Xero allows 5 calls at once per organisation (2026-12-24)
     await userEvent.click(screen.getByRole("button", { name: "Bulk actions, 3 selected" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Publish" }));
-    expect(posts.sort()).toEqual(["b-kee", "b-lee", "b-sam"]);
+    expect([...posts].sort()).toEqual(["b-kee", "b-sam"]);
 
     held["b-kee"](answer(200, KEE));
     expect(await within(overlay).findByText("1 of 3 published")).toBeInTheDocument();
+    await waitFor(() => expect(posts).toContain("b-lee"));
     held["b-sam"](answer(200, SAM));
     held["b-lee"](answer(200, LEE));
 

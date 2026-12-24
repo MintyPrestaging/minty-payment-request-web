@@ -11,13 +11,13 @@ import {
   fetchEntityBillContacts,
   isDuplicateBillReferenceError,
   isXeroAuthError,
-  publishBill,
   restoredSentence,
   updateBill,
   XERO_RECONNECT_MESSAGE,
   type BillDetail,
   type EntityBillContact,
 } from "@/lib/api";
+import { publishWithRetry } from "@/lib/bulkPublish";
 import { enrichAccountCodeWithOptions } from "@/lib/billFormSelectOptions";
 import { useEntityCurrencyDecimals } from "@/lib/entityCurrency";
 import { DuplicateBillQuestion, useDuplicateBillQuestion } from "./DuplicateBillDialog";
@@ -439,7 +439,7 @@ export function EasyViewReadonlyBillDetailBody({
   const handlePublishToXero = useCallback(async () => {
     setIsPublishing(true);
     try {
-      const updated = await publishBill(billId);
+      const updated = await publishWithRetry(billId);
       setFullBill(updated);
       const d = billToDetailedInfo(updated);
       setDetail({ ...d, accountCode: enrichAccountCodeWithOptions(d.accountCode, []) });
