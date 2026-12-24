@@ -21,7 +21,7 @@ import { useEntityCurrency } from "@/lib/entityCurrency";
 import { billStatusGradientFromClass, statusDisplayBadgeClass } from "@/lib/billStatusDisplay";
 import { type SortKey } from "@/lib/paymentRequestRowSort";
 import { HEADER_CHECKBOX_CLASS } from "./paymentRequestCheckboxClasses";
-import type { PaymentRequestRow } from "./PaymentRequestTable";
+import { PublishStateLine, type PaymentRequestRow } from "./PaymentRequestTable";
 import { BankSlipLoadState } from "./BankSlipLoadState";
 import type { PaymentRequestStatusFilter } from "./PaymentRequestToolbar";
 import { useCompanyPages } from "@/lib/useCompanyPages";
@@ -824,6 +824,7 @@ export function PaymentRequestEasyView({
                             <span className="text-sm font-semibold text-text-secondary sm:text-base">
                               {row.contactTitle}
                             </span>
+                            <PublishStateLine row={row} />
                           </div>
                         </div>
                         <div className={easyViewSubmittedTd}>{row.submittedDate}</div>

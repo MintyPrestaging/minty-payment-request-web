@@ -45,7 +45,14 @@ import {
   isoDateInTimeZone,
 } from "@/lib/dateDisplayFormat";
 import { getAuth } from "@/lib/auth";
-import { failedSummary, publishMany, uploadingSentence } from "@/lib/bulkPublish";
+import {
+  failedSummary,
+  publishErrorMessage,
+  publishedSentence,
+  publishMany,
+  publishWithRetry,
+  settled,
+} from "@/lib/bulkPublish";
 import { compareRows, type SortKey } from "@/lib/paymentRequestRowSort";
 import { rowMatchesSearch, type SearchMode } from "@/lib/paymentRequestSearch";
 import { useUserRole } from "@/lib/useUserRole";
@@ -57,6 +64,8 @@ import { useCompanyPages } from "@/lib/useCompanyPages";
 const FETCH_PAGE_SIZE = 100;
 /** Hard stop for the fetch-all loop so a huge entity can't hang the page. */
 const MAX_FETCHED_ROWS = 2000;
+/** How often the list is read again while a background publish runs. */
+const PUBLISH_POLL_MS = 5000;
 /** Bank-slip enrichment requests issued in parallel. */
 const ENRICH_BATCH = 5;
 
@@ -115,6 +124,8 @@ function mapBillToRow(bill: BillListItem, entityCurrency = ""): PaymentRequestRo
     paidDate: bill.paid_at ? formatDate(bill.paid_at) : "",
     bankslip: "",
     xeroActive,
+    publishing: bill.publishing ?? false,
+    publishRefusedReason: bill.publish_refused_reason ?? "",
   };
 }
 
@@ -192,7 +203,7 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
   /** Blocking load failure — replaces the table with a retry prompt. Action
    *  failures (delete/publish) surface as toasts instead. */
   const [loadError, setLoadError] = useState<string | null>(null);
-  const { showToast } = useToast();
+  const { showToast, showProgress } = useToast();
   const [datasetTruncated, setDatasetTruncated] = useState(false);
   /** False while the fetch-all loop is still committing pages. */
   const [datasetComplete, setDatasetComplete] = useState(false);
@@ -437,87 +448,104 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
    */
   const loadSeqRef = useRef(0);
 
-  const loadBills = useCallback(async () => {
-    const seq = ++loadSeqRef.current;
-    setLoading(true);
-    setLoadError(null);
-    setDatasetComplete(false);
-    // Invalidate cached bank-slip counts without clearing them, so the Bank Slip
-    // column keeps showing stale-but-correct values while the list reloads.
-    setEnrichEpoch((e) => e + 1);
-    try {
-      // Only push status to the server when exactly one is selected. For 0 or 2+
-      // we omit the param and let the client-side filter narrow the rows.
-      const apiStatus =
-        statusFilters.length === 1 ? STATUS_LABEL_TO_API[statusFilters[0]!] : undefined;
-      // Search and the date range are applied client-side — search because it also
-      // matches invoice totals, which the server's `search` does not, and dates so the
-      // comparison agrees with the Hong Kong date shown in the column.
-      const baseParams = {
-        ...(apiStatus ? { status: apiStatus } : {}),
-        ...(parseAmount(minAmount) !== null ? { amount_min: parseAmount(minAmount)! } : {}),
-        ...(parseAmount(maxAmount) !== null ? { amount_max: parseAmount(maxAmount)! } : {}),
-      };
+  /**
+   * `quiet` (a background publish's polling, 2026-12-24): the list stays on screen - no loading
+   * state, no bank-slip refetch, rows swapped in once the whole set is read - and a failed read
+   * leaves the rows as they were (the next poll tries again).
+   */
+  const readBills = useCallback(
+    async (quiet: boolean) => {
+      const seq = ++loadSeqRef.current;
+      if (!quiet) {
+        setLoading(true);
+        setLoadError(null);
+        setDatasetComplete(false);
+        // Invalidate cached bank-slip counts without clearing them, so the Bank Slip
+        // column keeps showing stale-but-correct values while the list reloads.
+        setEnrichEpoch((e) => e + 1);
+      }
+      try {
+        // Only push status to the server when exactly one is selected. For 0 or 2+
+        // we omit the param and let the client-side filter narrow the rows.
+        const apiStatus =
+          statusFilters.length === 1 ? STATUS_LABEL_TO_API[statusFilters[0]!] : undefined;
+        // Search and the date range are applied client-side — search because it also
+        // matches invoice totals, which the server's `search` does not, and dates so the
+        // comparison agrees with the Hong Kong date shown in the column.
+        const baseParams = {
+          ...(apiStatus ? { status: apiStatus } : {}),
+          ...(parseAmount(minAmount) !== null ? { amount_min: parseAmount(minAmount)! } : {}),
+          ...(parseAmount(maxAmount) !== null ? { amount_max: parseAmount(maxAmount)! } : {}),
+        };
 
-      const all: BillListItem[] = [];
-      const seenIds = new Set<string>();
-      let truncated = false;
+        const all: BillListItem[] = [];
+        const seenIds = new Set<string>();
+        let truncated = false;
 
-      // The list endpoint returns a bare array with no count envelope, so the whole
-      // set is walked here and paged/sorted/searched in the browser.
-      for (let pageNum = 1; ; pageNum += 1) {
-        const chunk = await fetchBills({
-          ...baseParams,
-          page: pageNum,
-          page_size: FETCH_PAGE_SIZE,
-        });
-        // A newer loadBills started while we were fetching — discard this stale
-        // response so it can't overwrite the fresher list.
+        // The list endpoint returns a bare array with no count envelope, so the whole
+        // set is walked here and paged/sorted/searched in the browser.
+        for (let pageNum = 1; ; pageNum += 1) {
+          const chunk = await fetchBills({
+            ...baseParams,
+            page: pageNum,
+            page_size: FETCH_PAGE_SIZE,
+          });
+          // A newer loadBills started while we were fetching — discard this stale
+          // response so it can't overwrite the fresher list.
+          if (seq !== loadSeqRef.current) return;
+          if (chunk.length === 0) break;
+
+          let added = 0;
+          for (const b of chunk) {
+            if (seenIds.has(b.id)) continue;
+            seenIds.add(b.id);
+            all.push(b);
+            added += 1;
+          }
+
+          // Commit progressively so the first page paints without waiting on the rest.
+          if (!quiet) {
+            setRawBills([...all]);
+            setBills(all.map((b) => mapBillToRow(b, entityCurrency)));
+            if (pageNum === 1) setLoading(false);
+          }
+
+          // A backend that ignores `page` returns the same rows forever — stop rather
+          // than looping to the cap.
+          if (added === 0) break;
+          if (chunk.length < FETCH_PAGE_SIZE) break;
+          if (all.length >= MAX_FETCHED_ROWS) {
+            truncated = true;
+            break;
+          }
+        }
+
         if (seq !== loadSeqRef.current) return;
-        if (chunk.length === 0) break;
-
-        let added = 0;
-        for (const b of chunk) {
-          if (seenIds.has(b.id)) continue;
-          seenIds.add(b.id);
-          all.push(b);
-          added += 1;
-        }
-
-        // Commit progressively so the first page paints without waiting on the rest.
-        setRawBills([...all]);
+        setRawBills(all);
         setBills(all.map((b) => mapBillToRow(b, entityCurrency)));
-        if (pageNum === 1) setLoading(false);
-
-        // A backend that ignores `page` returns the same rows forever — stop rather
-        // than looping to the cap.
-        if (added === 0) break;
-        if (chunk.length < FETCH_PAGE_SIZE) break;
-        if (all.length >= MAX_FETCHED_ROWS) {
-          truncated = true;
-          break;
+        setDatasetTruncated(truncated);
+        setDatasetComplete(true);
+      } catch (err) {
+        if (quiet) {
+          console.warn("The list didn't refresh while publishing; trying again shortly.", err);
+        } else if (seq === loadSeqRef.current) {
+          setLoadError(
+            err instanceof ApiError
+              ? err.message
+              : "Your payments didn't come through. Mind trying again?",
+          );
         }
+      } finally {
+        if (seq === loadSeqRef.current) setLoading(false);
       }
+      // No date deps: the range is applied client-side, so changing it filters the rows
+      // already in memory instead of refetching the whole list.
+    },
+    [statusFilters, minAmount, maxAmount, entityCurrency],
+  );
 
-      if (seq !== loadSeqRef.current) return;
-      setRawBills(all);
-      setBills(all.map((b) => mapBillToRow(b, entityCurrency)));
-      setDatasetTruncated(truncated);
-      setDatasetComplete(true);
-    } catch (err) {
-      if (seq === loadSeqRef.current) {
-        setLoadError(
-          err instanceof ApiError
-            ? err.message
-            : "Your payments didn't come through. Mind trying again?",
-        );
-      }
-    } finally {
-      if (seq === loadSeqRef.current) setLoading(false);
-    }
-    // No date deps: the range is applied client-side, so changing it filters the rows
-    // already in memory instead of refetching the whole list.
-  }, [statusFilters, minAmount, maxAmount, entityCurrency]);
+  const loadBills = useCallback(() => readBills(false), [readBills]);
+  const refreshBills = useCallback(() => readBills(true), [readBills]);
 
   /** Rows on screen in either view — the only ones worth enriching. */
   const enrichTargets = useMemo(() => {
@@ -810,56 +838,110 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
   }, [activeSelectedIds, loadBills, removeBillsLocally, showToast]);
 
   /**
-   * Publish from the list - Bulk Actions, a row's Publish or Republish. The bills go in one request
-   * and every bill's answer is read (`publishMany`, 2026-12-24), then the list is read again, so bills
-   * that went are shown as published even when others were refused. The new invoices' files follow
-   * in the background ("Attachments are still uploading" - the person can leave the page). Suppliers
-   * the publishes restored first (the owner, 2026-12-02) are named in one toast; the refusals in
-   * another. Returns the bills that did not go.
+   * Publish from the list. A row's Publish or Republish publishes that bill while the person waits
+   * (`publishWithRetry`, the detail page's way) under the full-screen overlay, as Petty Cash's (the
+   * user, 2026-12-21). Bulk Actions hand the bills to the server's job and answer at once
+   * (2026-12-24): a progress toast, "Publishing to Xero" with a bar and "7 of 20 done". The list is read again
+   * every few seconds while any bill is publishing; when the bills this page sent are done, one toast
+   * says how many were published and another names each refused bill with its reason - those stay
+   * ticked. A refusal at the door (a draft, already publishing) is named at once.
    */
-  // the full-screen overlay while a publish runs, as Petty Cash's (the user, 2026-12-21); the ref
-  // refuses a second publish at once, before the state has drawn the overlay over the buttons
-  const [publishing, setPublishing] = useState<{
-    republish: boolean;
-    done: number;
-    total: number;
-  } | null>(null);
+  const [publishing, setPublishing] = useState<{ republish: boolean } | null>(null);
   const publishRunning = useRef(false);
+  /** the bulk-published bills this page waits on, to say how they ended */
+  const [watching, setWatching] = useState<string[]>([]);
 
-  const publishBills = useCallback(
-    async (ids: string[], republish = false): Promise<string[]> => {
-      if (publishRunning.current) return ids;
+  // each refused bill named from the list's rows (TESTING, 2026-12-24)
+  const nameOf = useCallback(
+    (id: string) => {
+      const row = bills.find((r) => r.id === id);
+      if (!row) return undefined;
+      return row.reference ? `${row.contactTitle} (${row.reference})` : row.contactTitle;
+    },
+    [bills],
+  );
+
+  const publishOne = useCallback(
+    async (id: string, republish = false) => {
+      if (publishRunning.current) return;
       publishRunning.current = true;
-      setPublishing({ republish, done: 0, total: ids.length });
-      let result: Awaited<ReturnType<typeof publishMany>>;
+      setPublishing({ republish });
       try {
-        result = await publishMany(ids, undefined, (done, total) =>
-          setPublishing((p) => (p ? { ...p, done, total } : p)),
-        );
-        await loadBills();
+        const updated = await publishWithRetry(id);
+        const restored = restoredSentence(updated.restored_contacts);
+        if (restored) showToast(restored, "info");
+      } catch (err) {
+        showToast(publishErrorMessage(err), "error");
       } finally {
         publishRunning.current = false;
         setPublishing(null);
       }
-      const uploading = uploadingSentence(result.published.length, result.filesUploading);
-      if (uploading) showToast(uploading, "info");
-      const restored = restoredSentence(result.restored);
-      if (restored) showToast(restored, "info");
-      const refused = result.failed;
-      if (refused.length) {
-        showToast(ids.length === 1 ? refused[0].message : (failedSummary(refused) ?? ""), "error");
-      }
-      return refused.map((f) => f.id);
+      await loadBills();
     },
     [loadBills, showToast],
   );
 
   const runBulkPublishSelected = useCallback(async () => {
-    if (activeSelectedIds.length < 2) return;
-    // what went leaves the selection; what did not stays picked, ready to try again
-    const notSent = await publishBills(activeSelectedIds);
-    setSelectedIds(new Set(notSent));
-  }, [activeSelectedIds, publishBills]);
+    if (activeSelectedIds.length < 2 || publishRunning.current) return;
+    publishRunning.current = true;
+    let result: Awaited<ReturnType<typeof publishMany>>;
+    try {
+      result = await publishMany(activeSelectedIds);
+    } finally {
+      publishRunning.current = false;
+    }
+    const refused = failedSummary(result.failed, nameOf);
+    if (refused) showToast(refused, "error");
+    // what was refused at the door stays picked, ready to try again; the queued ones are watched
+    setSelectedIds(new Set(result.failed.map((f) => f.id)));
+    if (result.queued.length) {
+      setWatching((w) => Array.from(new Set([...w, ...result.queued])));
+      await loadBills();
+    }
+  }, [activeSelectedIds, loadBills, nameOf, showToast]);
+
+  // the bar's count: how many of the watched bills are done on the list just read
+  const publishProgress = useMemo(() => settled(watching, rawBills), [watching, rawBills]);
+
+  // the progress toast while this page's bills publish; gone when they are done or the page is left
+  useEffect(() => {
+    if (watching.length === 0) {
+      showProgress(null);
+      return;
+    }
+    const total = watching.length;
+    showProgress({
+      label: "Publishing to Xero",
+      done: publishProgress.finished,
+      total,
+    });
+  }, [watching, publishProgress, showProgress]);
+  useEffect(() => () => showProgress(null), [showProgress]);
+
+  const anyPublishing = useMemo(() => rawBills.some((b) => b.publishing), [rawBills]);
+
+  // the list read again while the server's job runs (this page's bills or another person's)
+  const polling = anyPublishing || watching.length > 0;
+  useEffect(() => {
+    if (!polling) return;
+    const timer = window.setInterval(() => void refreshBills(), PUBLISH_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [polling, refreshBills]);
+
+  // the watched bills done: how many went, and each refused one named (they stay ticked)
+  useEffect(() => {
+    if (watching.length === 0 || !datasetComplete) return;
+    const state = publishProgress;
+    if (!state.done) return;
+    setWatching([]);
+    const published = publishedSentence(state.published.length);
+    if (published) showToast(published, "info");
+    const refused = failedSummary(state.refused, nameOf);
+    if (refused) showToast(refused, "error");
+    if (state.refused.length) {
+      setSelectedIds((prev) => new Set([...prev, ...state.refused.map((f) => f.id)]));
+    }
+  }, [watching, publishProgress, datasetComplete, nameOf, showToast]);
 
   /** A deliberate narrowing of the list: search or the filter panel. */
   const hasActiveFilters =
@@ -905,18 +987,8 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
     <>
       <PublishingOverlay
         open={publishing !== null}
-        label={
-          publishing && publishing.total > 1
-            ? `${publishing.republish ? "Republishing" : "Publishing"} ${publishing.total} payment requests...`
-            : publishing?.republish
-              ? "Republishing to Xero..."
-              : "Publishing to Xero..."
-        }
-        progress={
-          publishing && publishing.total > 1
-            ? { kind: "count", done: publishing.done, total: publishing.total }
-            : { kind: "indeterminate" }
-        }
+        label={publishing?.republish ? "Republishing to Xero..." : "Publishing to Xero..."}
+        progress={{ kind: "indeterminate" }}
       />
       <PaymentRequestToolbar
         activeStatuses={statusFilters}
@@ -1088,13 +1160,13 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
                   }
                 }}
                 onRowPublish={async (rowId) => {
-                  await publishBills([rowId]);
+                  await publishOne(rowId);
                 }}
                 // Same endpoint as publish - there is no separate republish route. Republish is
                 // the path taken right after reconnecting Xero, so a Xero sign-in refusal reads
                 // as the reconnect hint (publishMany), as on the detail page.
                 onRowRepublish={async (rowId) => {
-                  await publishBills([rowId], true);
+                  await publishOne(rowId, true);
                 }}
                 onBankSlipUploaded={loadBills}
                 onRetryBankSlips={retryBankSlips}

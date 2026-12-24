@@ -7,29 +7,21 @@ import {
   refusalAsError,
   XERO_RECONNECT_MESSAGE,
   type PublishedBill,
-  type PublishManyAnswer,
-  type RestoredContact,
+  type BillListItem,
+  type PublishQueuedAnswer,
 } from "@/lib/api";
 
 /**
- * Bulk Publish on the list (Step 2 of the bulk-publish fix, 2026-12-24): the selected bills go in one
- * request (`POST /bills/publish/`, up to `MOST_PER_REQUEST` a request; the API sends the new invoices to
- * Xero in batches and their files follow in the background), and every bill's own answer is read, so
- * one refusal never hides what the others did. The answers are sorted:
- *
- * - `published` - in Xero now;
- * - `restored` - the archived suppliers those publishes restored first (the owner, 2026-12-02), each
- *   once however many bills share it;
- * - `failed` - any refusal, with the API's own sentence (a Xero sign-in problem reads as the
- *   reconnect sentence, as on a single bill; a supplier archived in Xero - 409 `contact_archived`,
- *   the user 2026-12-11 - its sentence naming the supplier, which the one summary toast says).
+ * Bulk Publish on the list, in the background (2026-12-24): the selected bills go to the API up to
+ * `MOST_PER_REQUEST` a request (`POST /bills/publish/`), which answers at once - each bill queued for
+ * the server's job or refused at the door (not found, a draft, already publishing) - so the person can
+ * leave the page. The server publishes them (batches, Xero's busy waited out, files after) and the list
+ * says how each ended (`publishing`, `publish_refused_reason`); `settled` reads that.
  */
 export type BulkPublishResult = {
-  published: string[];
-  restored: RestoredContact[];
-  failed: { id: string; message: string }[];
-  /** bills whose files are still going to Xero after the answer */
-  filesUploading: number;
+  queued: string[];
+  /** `busy`: Xero stayed busy for it through every try */
+  failed: { id: string; message: string; busy?: boolean }[];
 };
 
 const NOT_SENT = "This payment didn't quite make it over to Xero. Mind trying again?";
@@ -84,101 +76,111 @@ export async function publishWithRetry<T = PublishedBill>(
   }
 }
 
-function messageOf(err: unknown): string {
+/** A publish refusal as the sentence shown: reconnect Xero, the archived supplier's, or the API's. */
+export function publishErrorMessage(err: unknown): string {
   if (isXeroAuthError(err)) return XERO_RECONNECT_MESSAGE;
   return contactArchivedOf(err)?.sentence ?? (err instanceof ApiError ? err.message : NOT_SENT);
 }
 
 export async function publishMany(
   ids: readonly string[],
-  publish: (ids: readonly string[]) => Promise<PublishManyAnswer> = publishBills,
-  /**
-   * Told as answers come back: how many bills are published so far (the publishing overlay's
-   * "N of M published"). A refused bill is never counted (TESTING, 2026-12-24: 28 published read
-   * "29 of 29 published"), so the count ends short of the total when one is refused.
-   */
-  onSettled?: (done: number, total: number) => void,
-  { sleep = realSleep, now = Date.now }: RetryClock = {},
+  publish: (ids: readonly string[]) => Promise<PublishQueuedAnswer> = publishBills,
 ): Promise<BulkPublishResult> {
-  const result: BulkPublishResult = { published: [], restored: [], failed: [], filesUploading: 0 };
-  const seen = new Set<string>();
-  const started = now();
-  let pending = [...ids];
-  let done = 0;
-  for (let tries = 1; pending.length > 0; tries += 1) {
-    const busy: { id: string; err: unknown }[] = [];
-    let wait = 0;
-    for (let start = 0; start < pending.length; start += MOST_PER_REQUEST) {
-      const chunk = pending.slice(start, start + MOST_PER_REQUEST);
-      let answer: PublishManyAnswer;
-      try {
-        answer = await publish(chunk);
-      } catch (err) {
-        // the request refused as a whole: every bill of it, or all sent again when Xero was busy
-        const seconds = busyWaitSeconds(err);
-        if (seconds !== null) {
-          busy.push(...chunk.map((id) => ({ id, err })));
-          wait = Math.max(wait, seconds);
-        } else {
-          result.failed.push(...chunk.map((id) => ({ id, message: messageOf(err) })));
-        }
-        onSettled?.(done, ids.length);
-        continue;
-      }
-      result.published.push(...answer.published);
-      result.filesUploading += answer.files_uploading ?? 0;
-      for (const contact of answer.restored_contacts ?? []) {
-        if (seen.has(contact.id)) continue;
-        seen.add(contact.id);
-        result.restored.push(contact);
-      }
-      done += answer.published.length;
-      for (const refusal of answer.failed) {
-        const err = refusalAsError(refusal);
-        if (refusal.busy) {
-          busy.push({ id: refusal.id, err });
-          wait = Math.max(wait, DEFAULT_WAIT_SECONDS);
-        } else {
-          result.failed.push({ id: refusal.id, message: messageOf(err) });
-        }
-      }
-      onSettled?.(done, ids.length);
+  const result: BulkPublishResult = { queued: [], failed: [] };
+  for (let start = 0; start < ids.length; start += MOST_PER_REQUEST) {
+    const chunk = ids.slice(start, start + MOST_PER_REQUEST);
+    try {
+      const answer = await publish(chunk);
+      result.queued.push(...answer.queued);
+      result.failed.push(
+        ...answer.failed.map((r) => ({
+          id: r.id,
+          message: publishErrorMessage(refusalAsError(r)),
+        })),
+      );
+    } catch (err) {
+      // the request refused as a whole (a Xero sign-in problem, no answer): every bill of it
+      result.failed.push(...chunk.map((id) => ({ id, message: publishErrorMessage(err) })));
     }
-    pending = busy.map((b) => b.id);
-    if (pending.length === 0) break;
-    const ms = Math.min(Math.max(wait, 1), LONGEST_WAIT_SECONDS) * 1000;
-    if (tries >= MOST_TRIES || now() - started + ms > MOST_MS_PER_BILL) {
-      result.failed.push(...busy.map((b) => ({ id: b.id, message: messageOf(b.err) })));
-      break;
-    }
-    await sleep(ms);
   }
-  // the order the bills were picked in
-  const order = new Map(ids.map((id, i) => [id, i]));
-  const byPick = (a: string, b: string) => (order.get(a) ?? 0) - (order.get(b) ?? 0);
-  result.published.sort(byPick);
-  result.failed.sort((a, b) => byPick(a.id, b.id));
   return result;
 }
 
-/** The toast once the invoices are in Xero and their files still going; null when none are. */
-export function uploadingSentence(published: number, filesUploading: number): string | null {
-  if (published === 0 || filesUploading === 0) return null;
-  return published === 1
-    ? "1 payment request published. Its attachments are still uploading."
-    : `${published} payment requests published. Attachments are still uploading.`;
+/** How a background publish's bills stand on the list just read. */
+export type Settled = {
+  /** every watched bill is done (or no longer on the list) */
+  done: boolean;
+  /** how many of the watched bills are done, for the progress bar */
+  finished: number;
+  published: string[];
+  refused: BulkPublishResult["failed"];
+};
+
+/** Reads the watched bills off the list: still publishing, published, or refused with the reason the
+ * server wrote. A bill not on the list (another page, a filter) counts as done. */
+export function settled(
+  watched: readonly string[],
+  rows: readonly Pick<BillListItem, "id" | "published" | "publishing" | "publish_refused_reason">[],
+): Settled {
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const out: Settled = { done: true, finished: 0, published: [], refused: [] };
+  for (const id of watched) {
+    const row = byId.get(id);
+    if (!row?.publishing) out.finished += 1;
+    if (!row) continue;
+    if (row.publishing) {
+      out.done = false;
+    } else if (row.published === "published") {
+      out.published.push(id);
+    } else if (row.publish_refused_reason) {
+      const busy = row.publish_refused_reason.startsWith("Xero is busy");
+      out.refused.push({ id, message: row.publish_refused_reason, ...(busy ? { busy } : {}) });
+    }
+  }
+  return out;
 }
 
+/** The toast when the queued bills are in: how many were published. */
+export function publishedSentence(count: number): string | null {
+  if (count === 0) return null;
+  return count === 1 ? "1 payment request published." : `${count} payment requests published.`;
+}
+
+/** Bills named one by one in the summary; the rest stay ticked on the list. */
+export const MOST_NAMED = 5;
+
 /**
- * One toast for the refusals: the count, then each distinct
- * sentence once (three bills refused for the same reason say it once). Null when there are none.
+ * The summary toast of a bulk publish's refusals. Given `nameOf` (a bill's "Supplier (reference)" from
+ * the list's rows), each bill is named with its own reason, one a line - up to `MOST_NAMED`, then how
+ * many more stay ticked (TESTING, 2026-12-24: with 2+ refused it never said which); the bills Xero
+ * stayed busy for share one line. Without names, or for a bill it can't name, the reasons alone.
  */
-export function failedSummary(failed: BulkPublishResult["failed"]): string | null {
+export function failedSummary(
+  failed: BulkPublishResult["failed"],
+  nameOf?: (id: string) => string | undefined,
+): string | null {
   if (failed.length === 0) return null;
-  const reasons = Array.from(new Set(failed.map((f) => f.message)));
   const head =
     failed.length === 1
       ? "1 payment request wasn't published."
       : `${failed.length} payment requests weren't published.`;
-  return `${head} ${reasons.join(" ")}`;
+  if (!nameOf) {
+    const reasons = Array.from(new Set(failed.map((f) => f.message)));
+    return `${head} ${reasons.join(" ")}`;
+  }
+  const busy = failed.filter((f) => f.busy);
+  const refused = failed.filter((f) => !f.busy);
+  const lines = refused.slice(0, MOST_NAMED).map((f) => {
+    const name = nameOf(f.id);
+    return name ? `${name}: ${f.message}` : f.message;
+  });
+  const more = refused.length - MOST_NAMED;
+  if (more > 0) lines.push(`…and ${more} more, still ticked.`);
+  if (busy.length === 1) {
+    const name = nameOf(busy[0].id);
+    lines.push(name ? `${name}: ${busy[0].message}` : busy[0].message);
+  } else if (busy.length > 1) {
+    lines.push(`${busy.length} payment requests: ${busy[0].message}`);
+  }
+  return [head, ...Array.from(new Set(lines))].join("\n");
 }

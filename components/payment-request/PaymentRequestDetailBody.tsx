@@ -1560,6 +1560,21 @@ export function PaymentRequestDetailBody({ onBillUpdated }: PaymentRequestDetail
             overflowVoidDisabled={actionOverflowVoidDisabled}
             isDraftBill={billIsDraft}
           />
+          {bill?.publishing ? (
+            <p
+              role="status"
+              className="mt-3 rounded-lg border border-border-subtle px-4 py-3 text-sm text-text-muted"
+            >
+              This payment request is being published to Xero.
+            </p>
+          ) : bill?.published !== "published" && bill?.publish_refused_reason ? (
+            <p
+              role="status"
+              className="mt-3 rounded-lg border border-status-danger-bg bg-status-danger-bg px-4 py-3 text-sm text-status-danger-ink"
+            >
+              Not published: {bill.publish_refused_reason}
+            </p>
+          ) : null}
           {bill?.published === "published" && (bill.xero_files_missing ?? 0) > 0 ? (
             <div
               role="status"

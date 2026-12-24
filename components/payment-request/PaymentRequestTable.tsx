@@ -52,7 +52,31 @@ export type PaymentRequestRow = {
   bankslipState?: "loading" | "error";
   xeroActive?: boolean;
   description?: string;
+  /** a bulk publish's job is on it (2026-12-24) */
+  publishing?: boolean;
+  /** why the last bulk publish did not publish it, while it is not published */
+  publishRefusedReason?: string;
 };
+
+/** Under the supplier: a bulk publish still running for the bill, or why it was not published. */
+export function PublishStateLine({
+  row,
+}: {
+  row: Pick<PaymentRequestRow, "publishing" | "publishRefusedReason">;
+}) {
+  if (row.publishing) {
+    return <span className="text-xs leading-snug text-text-muted">Publishing to Xero…</span>;
+  }
+  if (row.publishRefusedReason) {
+    const text = `Not published to Xero: ${row.publishRefusedReason}`;
+    return (
+      <span className="line-clamp-2 text-xs leading-snug text-status-danger-ink" title={text}>
+        {text}
+      </span>
+    );
+  }
+  return null;
+}
 
 function isActionColumnTitle(title: string) {
   return title === "Payment" || title === "Paid Date" || title === "Bankslip";
@@ -817,6 +841,7 @@ export function PaymentRequestTable({
                             {truncateMobileBillDescription(row.contactCaption)}
                           </p>
                         ) : null}
+                        <PublishStateLine row={row} />
                       </div>
                       {row.status ? (
                         <div
@@ -1200,6 +1225,7 @@ export function PaymentRequestTable({
                                       {row.contactCaption}
                                     </span>
                                   ) : null}
+                                  <PublishStateLine row={row} />
                                 </div>
                               </td>
                             );

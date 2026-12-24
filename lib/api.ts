@@ -509,6 +509,10 @@ export type BillListItem = {
   created_at: string;
   uploaded_by: string | null;
   paid_at: string | null;
+  /** Bulk publish in the background (2026-12-24): queued and not done yet */
+  publishing?: boolean;
+  /** why the background publish didn't publish it (only while not published) */
+  publish_refused_reason?: string | null;
 };
 
 export type BillDetail = BillListItem & {
@@ -752,18 +756,16 @@ export type PublishRefusal = {
   contact?: RestoredContact | null;
 };
 
-/** `POST /bills/publish/`'s answer (Step 2 of the bulk-publish fix, 2026-12-24). */
-export type PublishManyAnswer = {
-  published: string[];
-  restored_contacts: RestoredContact[];
+/** `POST /bills/publish/`'s answer (bulk publish in the background, 2026-12-24): the bills queued for
+ * the server's job, and those refused at the door (not found, a draft, already publishing). */
+export type PublishQueuedAnswer = {
+  queued: string[];
   failed: PublishRefusal[];
-  /** bills whose files are still going to Xero in the background */
-  files_uploading: number;
 };
 
-/** Publish many bills in one request: new invoices go to Xero in batches, their files follow. */
-export function publishBills(billIds: readonly string[]): Promise<PublishManyAnswer> {
-  return apiFetch<PublishManyAnswer>(`/bills/publish/`, {
+/** Queue many bills for the server to publish; it answers at once and the person can leave the page. */
+export function publishBills(billIds: readonly string[]): Promise<PublishQueuedAnswer> {
+  return apiFetch<PublishQueuedAnswer>(`/bills/publish/`, {
     method: "POST",
     body: JSON.stringify({ bill_ids: billIds }),
   });

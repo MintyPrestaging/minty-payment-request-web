@@ -409,20 +409,19 @@ describe("bulk Publish", () => {
     if (!/\/bills\/publish\/$/.test(path) || init?.method !== "POST") return null;
     return (JSON.parse(String(init.body)) as { bill_ids: string[] }).bill_ids;
   }
-  /** The bulk answer: every bill published unless refused here. */
+  /** The bulk 202 (in the background since 2026-12-24): every bill queued unless refused at the door. */
   function bulkAnswer(
     ids: string[],
     failed: { id: string; detail: string; status: number; code?: string; contact?: unknown }[] = [],
-    restored: { id: string; name: string }[] = [],
   ) {
     const refused = new Set(failed.map((f) => f.id));
-    return answer(200, {
-      published: ids.filter((id) => !refused.has(id)),
-      restored_contacts: restored,
-      failed,
-      files_uploading: ids.length - refused.size,
-    });
+    return answer(202, { queued: ids.filter((id) => !refused.has(id)), failed });
   }
+  /** The list as the server's job left it: published, or refused with its reason. */
+  const done = (row: ReturnType<typeof billListItem>, reason?: string) =>
+    reason
+      ? { ...row, publishing: false, publish_refused_reason: reason }
+      : { ...row, published: "published", publishing: false, publish_refused_reason: null };
 
   async function publishThree() {
     await loaded();
@@ -433,83 +432,120 @@ describe("bulk Publish", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "Publish" }));
   }
 
-  it("publishes every bill in one request, names the restored supplier once, and the refusal in its own toast", async () => {
+  it("hands every bill over in one request, says the page can be left, then how they ended", async () => {
     const sent: string[][] = [];
+    const noCode = "Lee Garden has no account code yet. Add one to publish it.";
+    const pages: unknown[][] = [[KEE, SAM, LEE]];
     serve({
-      pages: [[KEE, SAM, LEE]],
+      pages,
       route: (path, init) => {
         const ids = bulkIds(path, init);
         if (!ids) return undefined;
         sent.push(ids);
-        return bulkAnswer(
-          ids,
-          [
-            {
-              id: "b-lee",
-              detail: "Lee Garden has no account code yet. Add one to publish it.",
-              status: 422,
-            },
-          ],
-          [{ id: "mc-kee", name: "Kee Wah" }],
-        );
+        pages[0] = [done(KEE), done(SAM), done(LEE, noCode)];
+        return bulkAnswer(ids);
       },
     });
     show();
     await publishThree();
 
-    expect(await screen.findByText("Restored Kee Wah to publish.")).toBeInTheDocument();
+    expect(await screen.findByText("2 payment requests published.")).toBeInTheDocument();
+    // done: the bar is gone
+    expect(screen.queryByRole("progressbar")).toBeNull();
     expect(
       await screen.findByText(
-        "1 payment request wasn't published. Lee Garden has no account code yet. Add one to publish it.",
+        // each refused bill named from its row (TESTING, 2026-12-24); the line break reads as a space
+        `1 payment request wasn't published. Lee Garden (PR-0103): ${noCode}`,
       ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("2 payment requests published. Attachments are still uploading."),
     ).toBeInTheDocument();
     expect(sent).toHaveLength(1);
     expect([...sent[0]].sort()).toEqual(["b-kee", "b-lee", "b-sam"]);
-    expect(screen.queryByRole("alertdialog")).toBeNull();
+    // no overlay: the person can leave
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // the refused one stays ticked, ready to try again
+    expect(table().getByRole("checkbox", { name: "Select row Lee Garden" })).toBeChecked();
+    expect(table().getByRole("checkbox", { name: "Select row Kee Wah" })).not.toBeChecked();
   });
+
+  it("reads the list again while bills are publishing, until they are done", async () => {
+    const pages: unknown[][] = [[KEE, SAM, LEE]];
+    let reads = 0;
+    serve({
+      pages,
+      onBills: () => {
+        reads += 1;
+      },
+      route: (path, init) => {
+        const ids = bulkIds(path, init);
+        if (!ids) return undefined;
+        pages[0] = [KEE, SAM, LEE].map((r) => ({ ...r, publishing: true }));
+        return bulkAnswer(ids);
+      },
+    });
+    show();
+    await publishThree();
+    // a progress toast with a bar; nothing covers the page
+    const bar = await screen.findByRole("progressbar", { name: "Publishing to Xero" });
+    expect(bar).toHaveAttribute("aria-valuenow", "0");
+    expect(bar).toHaveAttribute("aria-valuemax", "3");
+    expect(screen.getByText("0 of 3 done")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getAllByText("Publishing to Xero…").length).toBeGreaterThan(0);
+    // × tucks it into a pill that opens it again
+    await userEvent.click(screen.getByRole("button", { name: "Tuck away" }));
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Publishing to Xero, 0 of 3 done. Show progress" }),
+    );
+    expect(screen.getByRole("progressbar", { name: "Publishing to Xero" })).toBeInTheDocument();
+    const readsWhilePublishing = reads;
+    pages[0] = [done(KEE), done(SAM), done(LEE)];
+
+    expect(
+      await screen.findByText("3 payment requests published.", undefined, { timeout: 8000 }),
+    ).toBeInTheDocument();
+    expect(reads).toBeGreaterThan(readsWhilePublishing);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    const settledReads = reads;
+    await new Promise((r) => setTimeout(r, 5500));
+    expect(reads).toBe(settledReads); // nothing publishing: the polling stops
+  }, 20000);
 
   it("a supplier archived in Xero is named in the one summary toast, with no dialog", async () => {
     // the user, 2026-12-11: the bill is refused (409 contact_archived); the others still publish
     const archived =
       "Kee Wah is archived in Xero, so this wasn't published. Restore it in Xero, or pick another contact, then publish again.";
+    const pages: unknown[][] = [[KEE, SAM, LEE]];
     serve({
-      pages: [[KEE, SAM, LEE]],
+      pages,
       route: (path, init) => {
         const ids = bulkIds(path, init);
         if (!ids) return undefined;
-        return bulkAnswer(ids, [
-          {
-            id: "b-kee",
-            detail: archived,
-            status: 409,
-            code: "contact_archived",
-            contact: { id: "mc-kee", name: "Kee Wah" },
-          },
-        ]);
+        pages[0] = [done(KEE, archived), done(SAM), done(LEE)];
+        return bulkAnswer(ids);
       },
     });
     show();
     await publishThree();
 
     expect(
-      await screen.findByText(`1 payment request wasn't published. ${archived}`),
+      await screen.findByText(`1 payment request wasn't published. Kee Wah (PR-0101): ${archived}`),
     ).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("covers the page while it publishes, says how many, and sends nothing twice", async () => {
-    // the user, 2026-12-21: the shared full-screen overlay, as Petty Cash's
+  it("names a bill refused at the door at once, and sends nothing twice", async () => {
+    const draft = "This payment request is a draft. Submit it before publishing.";
     let release: (r: Response) => void = () => undefined;
     const sent: string[][] = [];
+    const pages: unknown[][] = [[KEE, SAM, LEE]];
     serve({
-      pages: [[KEE, SAM, LEE]],
+      pages,
       route: (path, init) => {
         const ids = bulkIds(path, init);
         if (!ids) return undefined;
         sent.push(ids);
+        pages[0] = [{ ...KEE, publishing: true }, SAM, { ...LEE, publishing: true }];
         return new Promise<Response>((resolve) => {
           release = resolve;
         });
@@ -518,31 +554,33 @@ describe("bulk Publish", () => {
     show();
     await publishThree();
 
-    const overlay = await screen.findByRole("dialog", { name: "Publishing 3 payment requests..." });
-    expect(within(overlay).getByText("0 of 3 published")).toBeInTheDocument();
-    expect(within(overlay).getByText("Please do not close or navigate away.")).toBeInTheDocument();
-
-    // a second Bulk Publish while the first runs sends nothing more
+    // a second Bulk Publish while the first is on its way sends nothing more
     await userEvent.click(screen.getByRole("button", { name: "Bulk actions, 3 selected" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Publish" }));
     expect(sent).toHaveLength(1);
 
-    release(bulkAnswer(sent[0]));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    release(bulkAnswer(sent[0], [{ id: "b-sam", detail: draft, status: 409 }]));
+    expect(
+      await screen.findByText(`1 payment request wasn't published. Sam's Fish (PR-0102): ${draft}`),
+    ).toBeInTheDocument();
+    expect(await screen.findByRole("progressbar", { name: "Publishing to Xero" })).toHaveAttribute(
+      "aria-valuemax",
+      "2",
+    );
     expect(sent).toHaveLength(1);
   });
 
-  it("a row's Publish covers the page too, with no count, until the answer is back", async () => {
+  it("a row's Publish covers the page, with no count, until the answer is back", async () => {
     let release: (r: Response) => void = () => undefined;
     serve({
       pages: [[KEE, SAM]],
       route: (path, init) => {
-        const ids = bulkIds(path, init);
-        if (!ids) return undefined;
-        expect(ids).toEqual(["b-kee"]);
-        return new Promise<Response>((resolve) => {
-          release = resolve;
-        });
+        if (bulkIds(path, init)) throw new Error("a row's Publish goes to the bill's own address");
+        if (path.endsWith("/bills/b-kee/publish/") && init?.method === "POST")
+          return new Promise<Response>((resolve) => {
+            release = resolve;
+          });
+        return undefined;
       },
     });
     show();
@@ -554,8 +592,27 @@ describe("bulk Publish", () => {
     expect(within(overlay).queryByText(/ of \d+ published/)).toBeNull();
     expect(within(overlay).getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
 
-    release(bulkAnswer(["b-kee"]));
+    release(answer(200, { ...done(KEE), restored_contacts: [{ id: "mc-kee", name: "Kee Wah" }] }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("Restored Kee Wah to publish.")).toBeInTheDocument();
+  });
+
+  it("a row's Publish says the API's sentence when it is refused", async () => {
+    const clash =
+      "Kee Wah is archived and another contact has its name. Merge them in Settings, then publish.";
+    serve({
+      pages: [[KEE, SAM]],
+      route: (path, init) =>
+        path.endsWith("/bills/b-kee/publish/") && init?.method === "POST"
+          ? answer(409, { detail: clash })
+          : undefined,
+    });
+    show();
+    await loaded();
+    await userEvent.click(table().getByRole("button", { name: "More options for Kee Wah" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Publish" }));
+
+    expect(await screen.findByText(clash)).toBeInTheDocument();
   });
 
   it("a row's Republish says Republishing", async () => {
@@ -579,27 +636,7 @@ describe("bulk Publish", () => {
     expect(
       await screen.findByRole("dialog", { name: "Republishing to Xero..." }),
     ).toBeInTheDocument();
-    release(bulkAnswer([PUBLISHED.id]));
+    release(answer(200, PUBLISHED));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  });
-
-  it("a name clash stops only that bill, with the API's sentence", async () => {
-    const clash =
-      "Kee Wah is archived and another contact has its name. Merge them in Settings, then publish.";
-    serve({
-      pages: [[KEE, SAM, LEE]],
-      route: (path, init) => {
-        const ids = bulkIds(path, init);
-        if (!ids) return undefined;
-        return bulkAnswer(ids, [{ id: "b-kee", detail: clash, status: 409 }]);
-      },
-    });
-    show();
-    await publishThree();
-
-    expect(
-      await screen.findByText(`1 payment request wasn't published. ${clash}`),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/^Restored /)).toBeNull();
   });
 });
