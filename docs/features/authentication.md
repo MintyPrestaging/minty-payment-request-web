@@ -73,9 +73,21 @@ the sidebar and module selection take it from the cookie (`cookieCompanyPages`).
 
 `lib/api.ts::apiFetch` sends `Authorization: Bearer <token>` and `X-Entity-Id` on every
 call to minty-payment-request-api (`PAYMENT_REQUEST_API_URL`). The JWT and its cookie live
-**30 minutes**, and nothing refreshes it (Phase 9, owner's S2, 2026-11-19: the 8-hour
-`refreshToken` and `POST /api/auth/token/refresh` are gone, so Payment Request signs out
-when Minty does). A 401 on an expired token, or on one handed over more than a minute ago
+**30 minutes** (Phase 9, owner's S2, 2026-11-19: the 8-hour `refreshToken` and
+`POST /api/auth/token/refresh` are gone, so Payment Request signs out when Minty does).
+
+**Renewal before the lapse (2026-12-24, as minty-petty-cash-web).** In the token's last 6
+minutes `lib/renew.ts` swaps it for a fresh 30-minute one at accounts-api's
+`POST /api/handoff/renew` (bearer = the token, from this app's origin) - before every call
+(`requireAuthenticatedSession` in `lib/api.ts`, `bearerJson` in `components/ui/sidebarHost.ts`)
+and every 30 s while a page is open (`components/ui/TokenRenewalHost.tsx`, in `app/layout.tsx`).
+accounts-api grants it only while the Minty sign-in is open, re-checks the company (a member,
+not archived, Payment Request on) and never counts it as activity, so 60 idle minutes or a
+sign-out still end the app's sign-in. One renewal at a time; a refusal or failure changes nothing
+(a warning in the console) and the call's own 401 decides as below. Tests:
+`lib/__tests__/renew.test.ts`, `apiFetch.test.ts`, `sidebarHost.test.ts`.
+
+A 401 on an expired token, or on one handed over more than a minute ago
 (`isTokenFresh` - the Minty sign-in behind it may have ended: signed out, or 60 minutes
 without activity), runs `lib/auth.ts::redirectToLogin`: the cookies are cleared and the SAME
 address is loaded again, which `middleware.ts` sends through accounts-api's company hand-off

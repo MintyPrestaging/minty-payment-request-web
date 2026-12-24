@@ -22,9 +22,9 @@ live account-code state and Publish writes a real Xero invoice when `E2E_XERO=1`
 - [ ] The role/module claims in the token only decide the very first paint; reload or wait for
       `ModuleGate`'s `GET /api/auth/entitlements` call and confirm the database's answer wins
       over a stale claim.
-- [ ] Nothing refreshes the token (Phase 9): after 30 minutes the next page or call goes
-      through Minty and comes back to the SAME page with a fresh token while the Minty
-      sign-in lives. Sign out of Minty in another tab: the next call here (within a minute)
+- [ ] The token is renewed in place in its last 6 minutes while the Minty sign-in is open
+      (`POST /api/handoff/renew` in the network log, no page reload); a page left open past
+      60 idle minutes still lands on "Your session has expired". Sign out of Minty in another tab: the next call here (within a minute)
       lands on the sign-in page, and signing in returns to the page.
 - [ ] Logout (sidebar menu and My Profile) ends the session everywhere: cookies cleared,
       `POST /api/auth/logout` called, then a form POST to Minty's own `/logout` — not back on this

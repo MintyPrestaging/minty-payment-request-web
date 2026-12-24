@@ -193,16 +193,19 @@ describe("mintyFetch", () => {
     expect(init?.body).toBe('{"first_name":"Olivia"}');
   });
 
-  it("never refreshes: a nearly-expired token is sent as it is (Phase 9)", async () => {
+  it("renews a nearly-expired token first, and sends the fresh one (2026-12-24)", async () => {
     const soon = tokenExpiringIn(60);
+    const fresh = tokenExpiringIn(1800);
     setAuth(soon, ENTITY_ID, ENTITY_NAME);
+    fetchMock.mockResolvedValueOnce(answer(200, { token: fresh }));
     fetchMock.mockResolvedValueOnce(answer(200, {}));
 
     await mintyFetch("/api/me/profile");
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("Authorization")).toBe(
-      `Bearer ${soon}`,
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[0][0])).toBe(`${env.ACCOUNTS_API_URL}/api/handoff/renew`);
+    expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get("Authorization")).toBe(
+      `Bearer ${fresh}`,
     );
   });
 

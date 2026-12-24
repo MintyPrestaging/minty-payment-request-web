@@ -2,10 +2,11 @@
  * The module token, kept in a cookie.
  *
  * minty-accounts-api hands this app a 30-minute token for ONE company; the cookies live exactly
- * as long as it (its `exp`), as petty-cash-web's do. There is no refresh (Phase 9, owner's S2,
- * 2026-11-19): when the token runs out, or the Minty sign-in behind it ends (signed out, or 60
- * minutes without activity - every API then answers 401), the person is handed over again on
- * the same page (`redirectToLogin`), so Payment Request signs out when Minty does.
+ * as long as it (its `exp`), as petty-cash-web's do. In its last minutes it is swapped for a fresh
+ * one while the Minty sign-in behind it is open (lib/renew.ts, 2026-12-24; never counted as
+ * activity). When the token runs out, or the sign-in ends (signed out, or 60 minutes without
+ * activity - every API then answers 401), the person is handed over again on the same page
+ * (`redirectToLogin`), so Payment Request still signs out when Minty does (Phase 9, owner's S2).
  */
 
 import { sessionExpiredShown } from "./sessionExpired";

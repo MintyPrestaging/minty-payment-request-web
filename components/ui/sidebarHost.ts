@@ -41,6 +41,7 @@ import {
   postNavigate,
   sessionExpired,
 } from "@/lib/mintyUrls";
+import { renewSoon } from "@/lib/renew";
 import { isSessionExpired } from "@/lib/sessionExpired";
 import { cookieCompanyPages } from "@/lib/useCompanyPages";
 
@@ -206,10 +207,12 @@ function sentence(body: unknown): string | null {
   return null;
 }
 
-/** No refresh and no retry (Phase 9): a 401 - the token ran out, or the Minty sign-in behind it
- * ended - hands the person over again on the same page, unless the caller only decorates. */
+/** No retry (Phase 9): a token in its last minutes is renewed first (lib/renew.ts, 2026-12-24); a
+ * 401 - the token ran out, or the Minty sign-in behind it ended - hands the person over again on
+ * the same page, unless the caller only decorates. */
 async function bearerJson<T>(base: string, path: string, init: HubRequest): Promise<T> {
   const { method = "GET", json, form, query, signal, onUnauthorized = "reauth" } = init;
+  await renewSoon();
   const token = getAuth()?.token;
   if (!token) {
     if (onUnauthorized === "reauth") redirectToLogin();

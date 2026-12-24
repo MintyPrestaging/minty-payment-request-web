@@ -7,6 +7,7 @@ import { type AuthInfo, getAuth, isTokenExpired, isTokenFresh, redirectToLogin }
 import { API_BASE } from "./apiBase";
 import { sessionExpired } from "./mintyUrls";
 import { announceModuleOff, isModuleOff, reasonOf } from "./moduleOff";
+import { renewSoon } from "./renew";
 import { isSessionExpired } from "./sessionExpired";
 
 //  ── Error ────────────────────────────────────────────────────────────
@@ -170,11 +171,12 @@ export function resolveApiErrorMessage(
 
 /**
  * Require an authenticated session: hands the person over again and throws `ApiError(401)`
- * when there is no token. Never refreshes (Phase 9): the 30-minute hand-off token is sent as it
- * is, and the API's 401 hands the person over again. Returns the validated `AuthInfo` so
- * callers don't re-read it.
+ * when there is no token. A token in its last minutes is renewed first while the Minty sign-in is
+ * open (lib/renew.ts, 2026-12-24); otherwise it is sent as it is, and the API's 401 hands the
+ * person over again (Phase 9). Returns the validated `AuthInfo` so callers don't re-read it.
  */
 async function requireAuthenticatedSession(): Promise<AuthInfo> {
+  await renewSoon();
   const auth = getAuth();
   if (!auth?.token) {
     redirectToLogin();

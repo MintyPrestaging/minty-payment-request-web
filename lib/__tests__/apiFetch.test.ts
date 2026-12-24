@@ -293,18 +293,30 @@ describe("a 401", () => {
 });
 
 describe("the session before the request", () => {
-  it("never refreshes: a token about to run out is sent as it is (Phase 9)", async () => {
+  it("renews a token in its last minutes first, and sends the fresh one (2026-12-24)", async () => {
     const soon = tokenExpiringIn(60);
+    const fresh = tokenExpiringIn(1800);
     setAuth(soon, ENTITY_ID, ENTITY_NAME);
+    fetchMock.mockResolvedValueOnce(answer(200, { token: fresh }));
+    fetchMock.mockResolvedValueOnce(answer(200, []));
+
+    await fetchBills();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[0][0])).toBe(`${env.ACCOUNTS_API_URL}/api/handoff/renew`);
+    expect(String(fetchMock.mock.calls[1][0])).toBe(`${V1}/bills/`);
+    expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get("Authorization")).toBe(
+      `Bearer ${fresh}`,
+    );
+  });
+
+  it("sends a token with time left as it is, asking nothing of accounts-api", async () => {
     fetchMock.mockResolvedValueOnce(answer(200, []));
 
     await fetchBills();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0][0])).toBe(`${V1}/bills/`);
-    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("Authorization")).toBe(
-      `Bearer ${soon}`,
-    );
   });
 
   it("refuses to call at all with no session, and asks nothing of the network", async () => {
