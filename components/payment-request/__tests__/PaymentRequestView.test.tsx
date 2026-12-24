@@ -404,8 +404,25 @@ describe("bulk Publish", () => {
     status: "submitted",
     contact: "Lee Garden",
   });
-  /** The answer when the publish restored the archived supplier first (the owner, 2026-12-02). */
-  const RESTORED = { ...KEE, restored_contacts: [{ id: "mc-kee", name: "Kee Wah" }] };
+  /** The bills a bulk publish sent (`POST /bills/publish/`, 2026-12-24), or null for any other call. */
+  function bulkIds(path: string, init?: RequestInit): string[] | null {
+    if (!/\/bills\/publish\/$/.test(path) || init?.method !== "POST") return null;
+    return (JSON.parse(String(init.body)) as { bill_ids: string[] }).bill_ids;
+  }
+  /** The bulk answer: every bill published unless refused here. */
+  function bulkAnswer(
+    ids: string[],
+    failed: { id: string; detail: string; status: number; code?: string; contact?: unknown }[] = [],
+    restored: { id: string; name: string }[] = [],
+  ) {
+    const refused = new Set(failed.map((f) => f.id));
+    return answer(200, {
+      published: ids.filter((id) => !refused.has(id)),
+      restored_contacts: restored,
+      failed,
+      files_uploading: ids.length - refused.size,
+    });
+  }
 
   async function publishThree() {
     await loaded();
@@ -416,22 +433,25 @@ describe("bulk Publish", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "Publish" }));
   }
 
-  it("publishes every bill, names the restored supplier once, and the refusal in its own toast", async () => {
-    const published: string[] = [];
+  it("publishes every bill in one request, names the restored supplier once, and the refusal in its own toast", async () => {
+    const sent: string[][] = [];
     serve({
       pages: [[KEE, SAM, LEE]],
       route: (path, init) => {
-        const m = path.match(/\/bills\/([^/]+)\/publish\/$/);
-        if (m && init?.method === "POST") {
-          published.push(m[1]);
-          if (m[1] === "b-kee") return answer(200, RESTORED);
-          if (m[1] === "b-lee")
-            return answer(400, {
+        const ids = bulkIds(path, init);
+        if (!ids) return undefined;
+        sent.push(ids);
+        return bulkAnswer(
+          ids,
+          [
+            {
+              id: "b-lee",
               detail: "Lee Garden has no account code yet. Add one to publish it.",
-            });
-          return answer(200, SAM);
-        }
-        return undefined;
+              status: 422,
+            },
+          ],
+          [{ id: "mc-kee", name: "Kee Wah" }],
+        );
       },
     });
     show();
@@ -443,7 +463,11 @@ describe("bulk Publish", () => {
         "1 payment request wasn't published. Lee Garden has no account code yet. Add one to publish it.",
       ),
     ).toBeInTheDocument();
-    expect(published.sort()).toEqual(["b-kee", "b-lee", "b-sam"]);
+    expect(
+      screen.getByText("2 payment requests published. Attachments are still uploading."),
+    ).toBeInTheDocument();
+    expect(sent).toHaveLength(1);
+    expect([...sent[0]].sort()).toEqual(["b-kee", "b-lee", "b-sam"]);
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
@@ -454,14 +478,17 @@ describe("bulk Publish", () => {
     serve({
       pages: [[KEE, SAM, LEE]],
       route: (path, init) => {
-        if (/\/bills\/b-kee\/publish\/$/.test(path) && init?.method === "POST")
-          return answer(409, {
+        const ids = bulkIds(path, init);
+        if (!ids) return undefined;
+        return bulkAnswer(ids, [
+          {
+            id: "b-kee",
             detail: archived,
+            status: 409,
             code: "contact_archived",
             contact: { id: "mc-kee", name: "Kee Wah" },
-          });
-        if (/\/publish\/$/.test(path) && init?.method === "POST") return answer(200, SAM);
-        return undefined;
+          },
+        ]);
       },
     });
     show();
@@ -473,44 +500,36 @@ describe("bulk Publish", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("covers the page while it publishes, counts the answers, and sends nothing twice", async () => {
+  it("covers the page while it publishes, says how many, and sends nothing twice", async () => {
     // the user, 2026-12-21: the shared full-screen overlay, as Petty Cash's
-    const held: Record<string, (r: Response) => void> = {};
-    const posts: string[] = [];
+    let release: (r: Response) => void = () => undefined;
+    const sent: string[][] = [];
     serve({
       pages: [[KEE, SAM, LEE]],
       route: (path, init) => {
-        const m = path.match(/\/bills\/([^/]+)\/publish\/$/);
-        if (m && init?.method === "POST") {
-          posts.push(m[1]);
-          return new Promise<Response>((resolve) => {
-            held[m[1]] = resolve;
-          });
-        }
-        return undefined;
+        const ids = bulkIds(path, init);
+        if (!ids) return undefined;
+        sent.push(ids);
+        return new Promise<Response>((resolve) => {
+          release = resolve;
+        });
       },
     });
     show();
     await publishThree();
 
-    const overlay = await screen.findByRole("dialog", { name: "Publishing to Xero..." });
+    const overlay = await screen.findByRole("dialog", { name: "Publishing 3 payment requests..." });
     expect(within(overlay).getByText("0 of 3 published")).toBeInTheDocument();
     expect(within(overlay).getByText("Please do not close or navigate away.")).toBeInTheDocument();
 
-    // a second Bulk Publish while the first runs sends nothing more; and 2 bills at a time, as
-    // Xero allows 5 calls at once per organisation (2026-12-24)
+    // a second Bulk Publish while the first runs sends nothing more
     await userEvent.click(screen.getByRole("button", { name: "Bulk actions, 3 selected" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Publish" }));
-    expect([...posts].sort()).toEqual(["b-kee", "b-sam"]);
+    expect(sent).toHaveLength(1);
 
-    held["b-kee"](answer(200, KEE));
-    expect(await within(overlay).findByText("1 of 3 published")).toBeInTheDocument();
-    await waitFor(() => expect(posts).toContain("b-lee"));
-    held["b-sam"](answer(200, SAM));
-    held["b-lee"](answer(200, LEE));
-
+    release(bulkAnswer(sent[0]));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(posts).toHaveLength(3);
+    expect(sent).toHaveLength(1);
   });
 
   it("a row's Publish covers the page too, with no count, until the answer is back", async () => {
@@ -518,11 +537,12 @@ describe("bulk Publish", () => {
     serve({
       pages: [[KEE, SAM]],
       route: (path, init) => {
-        if (/\/bills\/b-kee\/publish\/$/.test(path) && init?.method === "POST")
-          return new Promise<Response>((resolve) => {
-            release = resolve;
-          });
-        return undefined;
+        const ids = bulkIds(path, init);
+        if (!ids) return undefined;
+        expect(ids).toEqual(["b-kee"]);
+        return new Promise<Response>((resolve) => {
+          release = resolve;
+        });
       },
     });
     show();
@@ -534,7 +554,7 @@ describe("bulk Publish", () => {
     expect(within(overlay).queryByText(/ of \d+ published/)).toBeNull();
     expect(within(overlay).getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
 
-    release(answer(200, KEE));
+    release(bulkAnswer(["b-kee"]));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
@@ -559,7 +579,7 @@ describe("bulk Publish", () => {
     expect(
       await screen.findByRole("dialog", { name: "Republishing to Xero..." }),
     ).toBeInTheDocument();
-    release(answer(200, PUBLISHED));
+    release(bulkAnswer([PUBLISHED.id]));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
@@ -569,10 +589,9 @@ describe("bulk Publish", () => {
     serve({
       pages: [[KEE, SAM, LEE]],
       route: (path, init) => {
-        if (/\/bills\/b-kee\/publish\/$/.test(path) && init?.method === "POST")
-          return answer(409, { detail: clash });
-        if (/\/publish\/$/.test(path) && init?.method === "POST") return answer(200, SAM);
-        return undefined;
+        const ids = bulkIds(path, init);
+        if (!ids) return undefined;
+        return bulkAnswer(ids, [{ id: "b-kee", detail: clash, status: 409 }]);
       },
     });
     show();

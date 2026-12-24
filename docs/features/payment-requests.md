@@ -412,8 +412,12 @@ Easy view's `EasyViewDraftDetailBody`) shows the sentence in a one-button dialog
 contact, then publish again." Another refusal - another active supplier has the Minty-archived
 one's name - is a 409 with the API's sentence, shown as the usual error toast. **The list** (Bulk Actions'
 Publish, a row's Publish and Republish; 2026-11-19) goes through `PaymentRequestView`'s
-`publishBills` and `lib/bulkPublish.ts`'s `publishEach`: every bill is sent and every answer waited
-for (one refusal no longer hides what the others did), then the list is read again. The suppliers
+`publishBills` and `lib/bulkPublish.ts`'s `publishMany` (2026-12-24): the bills go in one request,
+`POST /bills/publish/` (up to 50 a request, more in turns), and each bill's own answer is read (one
+refusal never hides what the others did), then the list is read again. The API sends the new
+invoices to Xero in batches and their files follow in the background, so the person can leave the
+page: an info toast says "20 payment requests published. Attachments are still uploading."
+(`uploadingSentence`). The suppliers
 the publishes restored are one info toast (`result.restored`); the refusals are one error toast
 (`failedSummary`: "2 payment requests weren't published." and each distinct sentence once; a single
 row's own sentence; a Xero sign-in refusal reads as the reconnect sentence; a supplier archived in
@@ -426,17 +430,20 @@ Download CSV and Bulk Actions on the next (one line from 640px).
 **While a publish runs** (the user, 2026-12-21): every publish - the detail page's Publish /
 Republish, the easy view's "Publish to Xero", a row's Publish / Republish and Bulk Actions' Publish -
 covers the page with `@minty/shared/ui`'s `PublishingOverlay` (v0.72), the same overlay Petty Cash
-shows: a spinner, "Publishing to Xero..." (or "Republishing to Xero..."), a bar and "Please do not
-close or navigate away.". One bill has no real progress to tell, so its bar has no value; several
-show "3 of 8 published" as each answer comes back (`publishEach`'s `onSettled`). Nothing closes it
+shows: a spinner, "Publishing to Xero..." (or "Republishing to Xero..."; several bills:
+"Publishing 20 payment requests..."), a bar and "Please do not close or navigate away.". One bill
+has no real progress to tell, so its bar has no value; several show "3 of 8 published" as each
+request's answer comes back (`publishMany`'s `onSettled`). Nothing closes it
 until the publish ends; a second publish asked for while one runs sends nothing
 (`PaymentRequestView`'s `publishRunning`). The old busy states - the "Publishing…" button and status
 line, the row's spinning ⋮ - are gone.
 
 **Xero's limit (2026-12-24):** Xero allows an organisation 60 calls a minute and 5 at once, and a first
-publish spends about 6, so bulk publishes lost bills and files (23 Dec). `publishEach` now sends **2
-bills at a time** (`PUBLISH_POOL`), and every publish - the list's and the detail page's Publish
-and the easy view's "Publish to Xero" - goes through `publishWithRetry`: a 429, or a 503 that
+publish spends about 6, so bulk publishes lost bills and files (23 Dec). The list now publishes
+in one request (above; the API batches them, about 26 Xero calls for 20 bills instead of about 125).
+A bill the API answers `busy` for is sent again, alone with the other busy ones, after 20 s, up to
+5 tries and 4 minutes, and counts as not published only then. The detail page's Publish and the easy
+view's "Publish to Xero" go through `publishWithRetry`: a 429, or a 503 that
 carries `Retry-After` (the API's busy Xero; minty-payment-request-api exposes the header to the
 browser), is sent again after that wait (20 s when a 429 names none; at most 60 s a wait), up to 5
 tries and 4 minutes a bill. Only then does it count as not published, with the API's busy sentence.

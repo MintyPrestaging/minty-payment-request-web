@@ -45,7 +45,7 @@ import {
   isoDateInTimeZone,
 } from "@/lib/dateDisplayFormat";
 import { getAuth } from "@/lib/auth";
-import { failedSummary, publishEach } from "@/lib/bulkPublish";
+import { failedSummary, publishMany, uploadingSentence } from "@/lib/bulkPublish";
 import { compareRows, type SortKey } from "@/lib/paymentRequestRowSort";
 import { rowMatchesSearch, type SearchMode } from "@/lib/paymentRequestSearch";
 import { useUserRole } from "@/lib/useUserRole";
@@ -810,10 +810,12 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
   }, [activeSelectedIds, loadBills, removeBillsLocally, showToast]);
 
   /**
-   * Publish from the list - Bulk Actions, a row's Publish or Republish. Every bill is sent and every
-   * answer waited for (`publishEach`), then the list is read again, so bills that went are shown as
-   * published even when others were refused. Suppliers the publishes restored first (the owner,
-   * 2026-12-02) are named in one toast; the refusals in another. Returns the bills that did not go.
+   * Publish from the list - Bulk Actions, a row's Publish or Republish. The bills go in one request
+   * and every bill's answer is read (`publishMany`, 2026-12-24), then the list is read again, so bills
+   * that went are shown as published even when others were refused. The new invoices' files follow
+   * in the background ("Attachments are still uploading" - the person can leave the page). Suppliers
+   * the publishes restored first (the owner, 2026-12-02) are named in one toast; the refusals in
+   * another. Returns the bills that did not go.
    */
   // the full-screen overlay while a publish runs, as Petty Cash's (the user, 2026-12-21); the ref
   // refuses a second publish at once, before the state has drawn the overlay over the buttons
@@ -829,9 +831,9 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
       if (publishRunning.current) return ids;
       publishRunning.current = true;
       setPublishing({ republish, done: 0, total: ids.length });
-      let result: Awaited<ReturnType<typeof publishEach>>;
+      let result: Awaited<ReturnType<typeof publishMany>>;
       try {
-        result = await publishEach(ids, undefined, (done, total) =>
+        result = await publishMany(ids, undefined, (done, total) =>
           setPublishing((p) => (p ? { ...p, done, total } : p)),
         );
         await loadBills();
@@ -839,6 +841,8 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
         publishRunning.current = false;
         setPublishing(null);
       }
+      const uploading = uploadingSentence(result.published.length, result.filesUploading);
+      if (uploading) showToast(uploading, "info");
       const restored = restoredSentence(result.restored);
       if (restored) showToast(restored, "info");
       const refused = result.failed;
@@ -901,7 +905,13 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
     <>
       <PublishingOverlay
         open={publishing !== null}
-        label={publishing?.republish ? "Republishing to Xero..." : "Publishing to Xero..."}
+        label={
+          publishing && publishing.total > 1
+            ? `${publishing.republish ? "Republishing" : "Publishing"} ${publishing.total} payment requests...`
+            : publishing?.republish
+              ? "Republishing to Xero..."
+              : "Publishing to Xero..."
+        }
         progress={
           publishing && publishing.total > 1
             ? { kind: "count", done: publishing.done, total: publishing.total }
@@ -1082,7 +1092,7 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
                 }}
                 // Same endpoint as publish - there is no separate republish route. Republish is
                 // the path taken right after reconnecting Xero, so a Xero sign-in refusal reads
-                // as the reconnect hint (publishEach), as on the detail page.
+                // as the reconnect hint (publishMany), as on the detail page.
                 onRowRepublish={async (rowId) => {
                   await publishBills([rowId], true);
                 }}

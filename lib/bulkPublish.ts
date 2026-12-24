@@ -3,14 +3,19 @@ import {
   contactArchivedOf,
   isXeroAuthError,
   publishBill,
+  publishBills,
+  refusalAsError,
   XERO_RECONNECT_MESSAGE,
   type PublishedBill,
+  type PublishManyAnswer,
   type RestoredContact,
 } from "@/lib/api";
 
 /**
- * Bulk Publish on the list: each selected bill is published on its own and EVERY answer is waited
- * for, so one refusal never hides what the others did. The answers are sorted:
+ * Bulk Publish on the list (Step 2 of the bulk-publish fix, 2026-12-24): the selected bills go in one
+ * request (`POST /bills/publish/`, up to `MOST_PER_REQUEST` a request; the API sends the new invoices to
+ * Xero in batches and their files follow in the background), and every bill's own answer is read, so
+ * one refusal never hides what the others did. The answers are sorted:
  *
  * - `published` - in Xero now;
  * - `restored` - the archived suppliers those publishes restored first (the owner, 2026-12-02), each
@@ -23,17 +28,18 @@ export type BulkPublishResult = {
   published: string[];
   restored: RestoredContact[];
   failed: { id: string; message: string }[];
+  /** bills whose files are still going to Xero after the answer */
+  filesUploading: number;
 };
 
 const NOT_SENT = "This payment didn't quite make it over to Xero. Mind trying again?";
 
 /**
- * Xero allows an organisation 60 calls a minute and 5 at once, and a first publish spends about 6
- * (2026-12-24: bulk publish lost bills and files to Xero's limit). So the list sends 2 bills at a
- * time, and a bill Xero is busy for is sent again after the wait the API names (`Retry-After`),
- * up to 5 tries and 4 minutes a bill, before it counts as not published.
+ * Xero allows an organisation 60 calls a minute and 5 at once (2026-12-24: bulk publish lost bills and
+ * files to Xero's limit). A bill Xero is busy for is sent again after the wait the API names
+ * (`Retry-After`, else 20 s), up to 5 tries and 4 minutes, before it counts as not published.
  */
-export const PUBLISH_POOL = 2;
+export const MOST_PER_REQUEST = 50;
 const DEFAULT_WAIT_SECONDS = 20;
 const LONGEST_WAIT_SECONDS = 60;
 const MOST_TRIES = 5;
@@ -78,53 +84,88 @@ export async function publishWithRetry<T = PublishedBill>(
   }
 }
 
-export async function publishEach(
+function messageOf(err: unknown): string {
+  if (isXeroAuthError(err)) return XERO_RECONNECT_MESSAGE;
+  return contactArchivedOf(err)?.sentence ?? (err instanceof ApiError ? err.message : NOT_SENT);
+}
+
+export async function publishMany(
   ids: readonly string[],
-  publish: (id: string) => Promise<Partial<PublishedBill> | unknown> = publishBill,
-  /** Told as each bill is done, whichever way it went (the publishing overlay's count). */
+  publish: (ids: readonly string[]) => Promise<PublishManyAnswer> = publishBills,
+  /** Told as bills are done, whichever way they went (the publishing overlay's count). */
   onSettled?: (done: number, total: number) => void,
-  clock: RetryClock = {},
+  { sleep = realSleep, now = Date.now }: RetryClock = {},
 ): Promise<BulkPublishResult> {
-  let done = 0;
-  let next = 0;
-  const answers: PromiseSettledResult<unknown>[] = new Array(ids.length);
-  const worker = async () => {
-    while (next < ids.length) {
-      const i = next;
-      next += 1;
-      try {
-        answers[i] = { status: "fulfilled", value: await publishWithRetry(ids[i], publish, clock) };
-      } catch (reason) {
-        answers[i] = { status: "rejected", reason };
-      }
-      onSettled?.((done += 1), ids.length);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(PUBLISH_POOL, ids.length) }, worker));
-  const result: BulkPublishResult = { published: [], restored: [], failed: [] };
+  const result: BulkPublishResult = { published: [], restored: [], failed: [], filesUploading: 0 };
   const seen = new Set<string>();
-  answers.forEach((answer, i) => {
-    const id = ids[i];
-    if (answer.status === "fulfilled") {
-      result.published.push(id);
-      const restored =
-        (answer.value as Partial<PublishedBill> | null | undefined)?.restored_contacts ?? [];
-      for (const contact of restored) {
+  const started = now();
+  let pending = [...ids];
+  let done = 0;
+  for (let tries = 1; pending.length > 0; tries += 1) {
+    const busy: { id: string; err: unknown }[] = [];
+    let wait = 0;
+    for (let start = 0; start < pending.length; start += MOST_PER_REQUEST) {
+      const chunk = pending.slice(start, start + MOST_PER_REQUEST);
+      let answer: PublishManyAnswer;
+      try {
+        answer = await publish(chunk);
+      } catch (err) {
+        // the request refused as a whole: every bill of it, or all sent again when Xero was busy
+        const seconds = busyWaitSeconds(err);
+        if (seconds !== null) {
+          busy.push(...chunk.map((id) => ({ id, err })));
+          wait = Math.max(wait, seconds);
+        } else {
+          result.failed.push(...chunk.map((id) => ({ id, message: messageOf(err) })));
+          done += chunk.length;
+        }
+        onSettled?.(done, ids.length);
+        continue;
+      }
+      result.published.push(...answer.published);
+      result.filesUploading += answer.files_uploading ?? 0;
+      for (const contact of answer.restored_contacts ?? []) {
         if (seen.has(contact.id)) continue;
         seen.add(contact.id);
         result.restored.push(contact);
       }
-      return;
+      done += answer.published.length;
+      for (const refusal of answer.failed) {
+        const err = refusalAsError(refusal);
+        if (refusal.busy) {
+          busy.push({ id: refusal.id, err });
+          wait = Math.max(wait, DEFAULT_WAIT_SECONDS);
+        } else {
+          result.failed.push({ id: refusal.id, message: messageOf(err) });
+          done += 1;
+        }
+      }
+      onSettled?.(done, ids.length);
     }
-    const err: unknown = answer.reason;
-    result.failed.push({
-      id,
-      message: isXeroAuthError(err)
-        ? XERO_RECONNECT_MESSAGE
-        : (contactArchivedOf(err)?.sentence ?? (err instanceof ApiError ? err.message : NOT_SENT)),
-    });
-  });
+    pending = busy.map((b) => b.id);
+    if (pending.length === 0) break;
+    const ms = Math.min(Math.max(wait, 1), LONGEST_WAIT_SECONDS) * 1000;
+    if (tries >= MOST_TRIES || now() - started + ms > MOST_MS_PER_BILL) {
+      result.failed.push(...busy.map((b) => ({ id: b.id, message: messageOf(b.err) })));
+      onSettled?.(ids.length, ids.length);
+      break;
+    }
+    await sleep(ms);
+  }
+  // the order the bills were picked in
+  const order = new Map(ids.map((id, i) => [id, i]));
+  const byPick = (a: string, b: string) => (order.get(a) ?? 0) - (order.get(b) ?? 0);
+  result.published.sort(byPick);
+  result.failed.sort((a, b) => byPick(a.id, b.id));
   return result;
+}
+
+/** The toast once the invoices are in Xero and their files still going; null when none are. */
+export function uploadingSentence(published: number, filesUploading: number): string | null {
+  if (published === 0 || filesUploading === 0) return null;
+  return published === 1
+    ? "1 payment request published. Its attachments are still uploading."
+    : `${published} payment requests published. Attachments are still uploading.`;
 }
 
 /**

@@ -738,6 +738,46 @@ export function publishBill(billId: string): Promise<PublishedBill> {
   });
 }
 
+/** One bill a bulk publish did not publish: the API's sentence and the status a publish of that bill
+ * alone would have answered; `busy` - Xero was busy, send it again after a wait; `code`/`contact` -
+ * its supplier is archived in Xero (`contact_archived`). */
+export type PublishRefusal = {
+  id: string;
+  detail: string;
+  status: number;
+  busy?: boolean;
+  code?: string | null;
+  contact?: RestoredContact | null;
+};
+
+/** `POST /bills/publish/`'s answer (Step 2 of the bulk-publish fix, 2026-12-24). */
+export type PublishManyAnswer = {
+  published: string[];
+  restored_contacts: RestoredContact[];
+  failed: PublishRefusal[];
+  /** bills whose files are still going to Xero in the background */
+  files_uploading: number;
+};
+
+/** Publish many bills in one request: new invoices go to Xero in batches, their files follow. */
+export function publishBills(billIds: readonly string[]): Promise<PublishManyAnswer> {
+  return apiFetch<PublishManyAnswer>(`/bills/publish/`, {
+    method: "POST",
+    body: JSON.stringify({ bill_ids: billIds }),
+  });
+}
+
+/** A bulk publish's refusal as the error a publish of that bill alone would have thrown, so one
+ * reading (`isXeroAuthError`, `contactArchivedOf`) serves both. */
+export function refusalAsError(refusal: PublishRefusal): ApiError {
+  return new ApiError(
+    refusal.status,
+    resolveApiErrorMessage(refusal.status, refusal.detail, ""),
+    refusal.detail,
+    refusal,
+  );
+}
+
 /**
  * "Upload again": sends a published bill's files Xero still lacks, adopting any Xero already has
  * under the bill's file name; never sends the invoice again (2026-12-24). Answers the bill.

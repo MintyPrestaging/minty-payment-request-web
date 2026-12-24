@@ -1,92 +1,187 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError, XERO_RECONNECT_MESSAGE } from "@/lib/api";
+import type { PublishManyAnswer, PublishRefusal } from "@/lib/api";
 import {
   busyWaitSeconds,
   failedSummary,
-  PUBLISH_POOL,
-  publishEach,
+  MOST_PER_REQUEST,
+  publishMany,
   publishWithRetry,
+  uploadingSentence,
 } from "@/lib/bulkPublish";
 
-const restored = (...contacts: { id: string; name: string }[]) => ({ restored_contacts: contacts });
+/** The bulk endpoint's answer (`POST /bills/publish/`, Step 2 of the bulk-publish fix, 2026-12-24). */
+function answer(part: Partial<PublishManyAnswer> = {}): PublishManyAnswer {
+  return { published: [], restored_contacts: [], failed: [], files_uploading: 0, ...part };
+}
+const refusal = (
+  id: string,
+  detail: string,
+  status = 422,
+  extra: Partial<PublishRefusal> = {},
+) => ({
+  id,
+  detail,
+  status,
+  ...extra,
+});
+const busyOne = (id: string) =>
+  refusal(id, "Xero is busy just now. Wait a minute, then publish again.", 503, { busy: true });
 
-describe("publishEach", () => {
-  it("waits for every bill and sorts the answers", async () => {
-    const answers: Record<string, () => Promise<unknown>> = {
-      a: async () => ({}),
-      b: async () => restored({ id: "c-kee", name: "Kee Wah" }),
-      c: async () => {
-        throw new ApiError(422, "This payment request has no line items yet.");
-      },
-      d: async () => ({}),
-    };
-
-    const result = await publishEach(["a", "b", "c", "d"], (id) => answers[id]());
-
+describe("publishMany (2026-12-24)", () => {
+  it("sends the bills in one request and sorts the answers", async () => {
+    const sent: string[][] = [];
+    const result = await publishMany(["a", "b", "c", "d"], async (ids) => {
+      sent.push([...ids]);
+      return answer({
+        published: ["a", "b", "d"],
+        restored_contacts: [{ id: "c-kee", name: "Kee Wah" }],
+        failed: [refusal("c", "This payment request has no line items yet.")],
+        files_uploading: 3,
+      });
+    });
+    expect(sent).toEqual([["a", "b", "c", "d"]]);
     expect(result.published).toEqual(["a", "b", "d"]);
     expect(result.restored).toEqual([{ id: "c-kee", name: "Kee Wah" }]);
     expect(result.failed).toEqual([
       { id: "c", message: "This payment request has no line items yet." },
     ]);
+    expect(result.filesUploading).toBe(3);
   });
 
-  it("tells each answer as it comes back, whichever way it went", async () => {
+  it("sends more than one request's worth in turns, counting as each comes back", async () => {
+    const ids = Array.from({ length: MOST_PER_REQUEST + 3 }, (_, i) => `b${i}`);
+    const sizes: number[] = [];
     const counts: [number, number][] = [];
-    const result = await publishEach(
-      ["a", "b", "c"],
-      async (id) => {
-        if (id === "b") throw new ApiError(400, "No account code yet.");
-        return {};
+    const result = await publishMany(
+      ids,
+      async (chunk) => {
+        sizes.push(chunk.length);
+        return answer({ published: [...chunk], files_uploading: chunk.length });
       },
       (done, total) => counts.push([done, total]),
     );
-
+    expect(MOST_PER_REQUEST).toBe(50);
+    expect(sizes).toEqual([50, 3]);
     expect(counts).toEqual([
-      [1, 3],
-      [2, 3],
-      [3, 3],
+      [50, 53],
+      [53, 53],
     ]);
-    expect(result.published).toEqual(["a", "c"]);
-    expect(result.failed).toEqual([{ id: "b", message: "No account code yet." }]);
+    expect(result.published).toHaveLength(53);
+    expect(result.filesUploading).toBe(53);
   });
 
-  it("lists a restored supplier once however many bills share it", async () => {
-    const result = await publishEach(["a", "b"], async (id) =>
-      id === "a"
-        ? restored({ id: "c-kee", name: "Kee Wah" })
-        : restored({ id: "c-kee", name: "Kee Wah" }, { id: "c-sam", name: "Sam's Fish" }),
+  it("lists a restored supplier once however many requests name it", async () => {
+    const ids = Array.from({ length: MOST_PER_REQUEST + 1 }, (_, i) => `b${i}`);
+    const result = await publishMany(ids, async (chunk) =>
+      answer({ published: [...chunk], restored_contacts: [{ id: "c-kee", name: "Kee Wah" }] }),
     );
-
-    expect(result.restored.map((c) => c.name)).toEqual(["Kee Wah", "Sam's Fish"]);
-    expect(result.published).toEqual(["a", "b"]);
+    expect(result.restored).toEqual([{ id: "c-kee", name: "Kee Wah" }]);
   });
 
-  it("keeps the archived-in-Xero sentence, naming the supplier (the user, 2026-12-11)", async () => {
+  it("keeps the archived-in-Xero sentence and says the reconnect one for a sign-in problem", async () => {
     const sentence =
       "Kee Wah is archived in Xero, so this wasn't published. Restore it in Xero, or pick another contact, then publish again.";
-    const result = await publishEach(["a"], async () => {
-      throw new ApiError(409, "scrubbed", sentence, {
-        detail: sentence,
-        code: "contact_archived",
-        contact: { id: "c-kee", name: "Kee Wah" },
-      });
-    });
-
-    expect(result.failed).toEqual([{ id: "a", message: sentence }]);
+    const result = await publishMany(["a", "b"], async () =>
+      answer({
+        failed: [
+          refusal("a", sentence, 409, {
+            code: "contact_archived",
+            contact: { id: "c-kee", name: "Kee Wah" },
+          }),
+          refusal("b", '{"Type":"AuthenticationUnsuccessful"}', 502),
+        ],
+      }),
+    );
+    expect(result.failed).toEqual([
+      { id: "a", message: sentence },
+      { id: "b", message: XERO_RECONNECT_MESSAGE },
+    ]);
   });
 
-  it("says the reconnect sentence for a Xero sign-in problem, and its own for a network one", async () => {
-    const result = await publishEach(["a", "b"], async (id) => {
-      throw id === "a"
-        ? new ApiError(502, "Xero said no.", '{"Type":"AuthenticationUnsuccessful"}')
-        : new TypeError("Failed to fetch");
-    });
-
-    expect(result.failed).toEqual([
-      { id: "a", message: XERO_RECONNECT_MESSAGE },
-      { id: "b", message: "This payment didn't quite make it over to Xero. Mind trying again?" },
+  it("sends only the busy bills again, after the wait, and never calls them failures", async () => {
+    const { slept, clock } = fakeClock();
+    const sent: string[][] = [];
+    const counts: number[] = [];
+    const result = await publishMany(
+      ["a", "b", "c"],
+      async (ids) => {
+        sent.push([...ids]);
+        if (sent.length === 1)
+          return answer({ published: ["a"], failed: [busyOne("b"), busyOne("c")] });
+        return answer({ published: [...ids], files_uploading: ids.length });
+      },
+      (done) => counts.push(done),
+      clock,
+    );
+    expect(sent).toEqual([
+      ["a", "b", "c"],
+      ["b", "c"],
     ]);
+    expect(slept).toEqual([20_000]);
+    expect(result.published).toEqual(["a", "b", "c"]);
+    expect(result.failed).toEqual([]);
+    expect(counts).toEqual([1, 3]); // a busy bill is not counted until it is done
+  });
+
+  it("gives up on a bill busy 5 times and reports Xero's busy sentence", async () => {
+    const { slept, clock } = fakeClock();
+    let tries = 0;
+    const result = await publishMany(
+      ["a"],
+      async () => {
+        tries += 1;
+        return answer({ failed: [busyOne("a")] });
+      },
+      undefined,
+      clock,
+    );
+    expect(tries).toBe(5);
+    expect(slept).toHaveLength(4);
+    expect(result.failed).toEqual([
+      { id: "a", message: "Xero is busy just now. Wait a minute, then publish again." },
+    ]);
+  });
+
+  it("refuses every bill of a request the API refused as a whole, and retries one Xero was busy for", async () => {
+    const { slept, clock } = fakeClock();
+    let calls = 0;
+    const result = await publishMany(
+      ["a", "b"],
+      async () => {
+        calls += 1;
+        if (calls === 1) throw busy(9);
+        throw new ApiError(422, "The Xero connection needs reconnecting before I can publish.");
+      },
+      undefined,
+      clock,
+    );
+    expect(slept).toEqual([9000]);
+    expect(result.failed.map((f) => f.id)).toEqual(["a", "b"]);
+    expect(new Set(result.failed.map((f) => f.message)).size).toBe(1);
+  });
+
+  it("says a dropped connection in its own words", async () => {
+    const result = await publishMany(["a"], async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    expect(result.failed).toEqual([
+      { id: "a", message: "This payment didn't quite make it over to Xero. Mind trying again?" },
+    ]);
+  });
+});
+
+describe("uploadingSentence", () => {
+  it("says the bills are in Xero and their files still going, or nothing", () => {
+    expect(uploadingSentence(20, 20)).toBe(
+      "20 payment requests published. Attachments are still uploading.",
+    );
+    expect(uploadingSentence(1, 1)).toBe(
+      "1 payment request published. Its attachments are still uploading.",
+    );
+    expect(uploadingSentence(3, 0)).toBeNull();
+    expect(uploadingSentence(0, 0)).toBeNull();
   });
 });
 
@@ -131,43 +226,7 @@ function fakeClock() {
   };
 }
 
-describe("publishEach and Xero's limit (2026-12-24)", () => {
-  it("sends at most 2 bills at a time", async () => {
-    let running = 0;
-    let most = 0;
-    const result = await publishEach(["a", "b", "c", "d", "e"], async () => {
-      running += 1;
-      most = Math.max(most, running);
-      await new Promise((r) => setTimeout(r, 5));
-      running -= 1;
-      return {};
-    });
-    expect(most).toBe(PUBLISH_POOL);
-    expect(PUBLISH_POOL).toBe(2);
-    expect(result.published).toEqual(["a", "b", "c", "d", "e"]);
-  });
-
-  it("sends a busy bill again after the wait the API names, and never calls it a failure", async () => {
-    const { slept, clock } = fakeClock();
-    const tries: Record<string, number> = {};
-    const counts: number[] = [];
-    const result = await publishEach(
-      ["a", "b"],
-      async (id) => {
-        tries[id] = (tries[id] ?? 0) + 1;
-        if (id === "b" && tries[id] < 3) throw busy(7);
-        return {};
-      },
-      (done) => counts.push(done),
-      clock,
-    );
-    expect(result.published).toEqual(["a", "b"]);
-    expect(result.failed).toEqual([]);
-    expect(tries.b).toBe(3);
-    expect(slept).toEqual([7000, 7000]);
-    expect(counts).toEqual([1, 2]); // one count a bill, not a try
-  });
-
+describe("publishWithRetry and Xero's limit (2026-12-24)", () => {
   it("waits 20 s for a 429 that names no wait", async () => {
     const { slept, clock } = fakeClock();
     let first = true;
@@ -183,25 +242,6 @@ describe("publishEach and Xero's limit (2026-12-24)", () => {
       clock,
     );
     expect(slept).toEqual([20_000]);
-  });
-
-  it("gives up after 5 tries and reports Xero's busy sentence", async () => {
-    const { slept, clock } = fakeClock();
-    let tries = 0;
-    const result = await publishEach(
-      ["a"],
-      async () => {
-        tries += 1;
-        throw busy(5);
-      },
-      undefined,
-      clock,
-    );
-    expect(tries).toBe(5);
-    expect(slept).toHaveLength(4);
-    expect(result.failed).toEqual([
-      { id: "a", message: "Xero is busy just now. Wait a minute, then publish again." },
-    ]);
   });
 
   it("gives up rather than wait past 4 minutes for one bill", async () => {
