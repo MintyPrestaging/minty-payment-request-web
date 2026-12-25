@@ -96,6 +96,40 @@ describe("a toast", () => {
 });
 
 describe("several toasts", () => {
+  it("stand at the top right, just under the page's header, never on it (it hid the menu, 2026-12-25)", async () => {
+    const header = document.createElement("header");
+    header.getBoundingClientRect = () => ({ bottom: 90 }) as DOMRect;
+    document.body.appendChild(header);
+    try {
+      show();
+
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      const stack = cards()[0].parentElement!;
+      expect(stack.className).toMatch(/\bfixed\b/);
+      expect(stack.className).toMatch(/\bright-4\b/);
+      expect(stack.className).not.toMatch(/(^|\s)(sm:)?bottom-/);
+      expect(stack.style.top).toBe("98px");
+
+      // scrolled past it, the stack rises to the top edge (never above 16px)
+      header.getBoundingClientRect = () => ({ bottom: -40 }) as DOMRect;
+      act(() => {
+        window.dispatchEvent(new Event("scroll"));
+      });
+      expect(stack.style.top).toBe("16px");
+    } finally {
+      header.remove();
+    }
+  });
+
+  it("stand 16px from the top on a page with no header", async () => {
+    show();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(cards()[0].parentElement!.style.top).toBe("16px");
+  });
+
   it("stack in the order they were raised", async () => {
     show();
 

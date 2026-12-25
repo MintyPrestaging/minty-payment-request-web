@@ -439,14 +439,22 @@ never timing out) says "Publishing to Xero" with a bar and "7 of 20 done", filli
 finish (`settled`'s `finished`, counted only once the reload after the press is in -
 `datasetComplete` - so the bar starts at "0 of N", not at "N of N" from the rows before the press,
 2026-12-25; a big run can still jump, as the job takes the bills in batches); its × tucks it into a
-small pill at the top-right ("Publishing 7/20", with a thin bar) that opens it again. A
+small pill ("Publishing 7/20", with a thin bar) that opens it again. The whole toast stack stands at
+the top right just under the page's header, measured (`Toast.tsx`'s `stackTop`: a phone puts the
+status on its own line), and rises to 16px from the top once the header scrolls away (2026-12-25: on
+the header it covered the company's name and the menu). **The run is watched on every page**
+(`components/PublishWatch.tsx`, 2026-12-25; it lived on the list page only, and opening a bill lost
+the bar and the result): the list page hands over its own complete reads; on any other page the
+provider reads the list quietly every 5 s itself; the watched ids are kept per company in
+sessionStorage, so a reload goes on watching. A
 bill refused at the door is named at once in an error toast. While any row is `publishing`, the list is read again
 every 5 s, quietly (no loading state, no bank-slip refetch; `readBills(true)`); each such row says
 "Publishing to Xero…" under the supplier (`PublishStateLine`, every view). When the bills this page
 sent are done (`settled`), an info toast says "18 payment requests published." (`publishedSentence`)
 and an error toast names each refused bill with its reason (`failedSummary` with the rows' names:
 "Lee Garden (PR-0103): <reason>", up to 5, then "…and N more, still ticked."; bills Xero stayed busy
-for share one line); the refused ones stay ticked. A bill the job did not publish keeps its reason
+for share one line); the refused ones stay ticked - until a search or filter hides them, which drops
+the tick (2026-12-25: an old refused tick went again with the next press). A bill the job did not publish keeps its reason
 (`publish_refused_reason`): its row says "Not published to Xero: <reason>" in red, and its page shows
 "Not published: <reason>" under the payment actions (or "This payment request is being published to
 Xero." while it is). A person who left sees the result on the list when they come back. Rows are picked at every

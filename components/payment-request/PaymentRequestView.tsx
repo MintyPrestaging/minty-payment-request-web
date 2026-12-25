@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useRouter } from "next/navigation";
 import { BankSlipDetailsModal } from "./BankSlipDetailsModal";
 import { PaymentRequestEasyView, type EasyViewSortKey } from "./PaymentRequestEasyView";
+import { usePublishWatch, useReportListRows } from "@/components/PublishWatch";
 import {
   getBankSlipDetailsForRow,
   PaymentRequestTable,
@@ -48,10 +49,8 @@ import { getAuth } from "@/lib/auth";
 import {
   failedSummary,
   publishErrorMessage,
-  publishedSentence,
   publishMany,
   publishWithRetry,
-  settled,
 } from "@/lib/bulkPublish";
 import { compareRows, type SortKey } from "@/lib/paymentRequestRowSort";
 import { rowMatchesSearch, type SearchMode } from "@/lib/paymentRequestSearch";
@@ -204,7 +203,7 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
   /** Blocking load failure — replaces the table with a retry prompt. Action
    *  failures (delete/publish) surface as toasts instead. */
   const [loadError, setLoadError] = useState<string | null>(null);
-  const { showToast, showProgress } = useToast();
+  const { showToast } = useToast();
   const [datasetTruncated, setDatasetTruncated] = useState(false);
   /** False while the fetch-all loop is still committing pages. */
   const [datasetComplete, setDatasetComplete] = useState(false);
@@ -741,10 +740,11 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
   }, [loadBills]);
 
   /**
-   * Drop ids that vanished from the dataset or turned Voided. Keyed on the whole
-   * list, never the page slice — selection has to survive paging — and skipped
-   * until the fetch-all loop finishes, or a partial list would prune selections
-   * whose rows simply have not been re-fetched yet.
+   * Drop ids that vanished from the dataset, turned Voided, or that a search or filter hides
+   * (2026-12-25, TESTING: a bill refused in a bulk publish stayed ticked across searches and went
+   * again with the next press). Keyed on the whole filtered list, never the page slice — selection
+   * has to survive paging — and skipped until the fetch-all loop finishes, or a partial list would
+   * prune selections whose rows simply have not been re-fetched yet.
    */
   useEffect(() => {
     if (!datasetComplete) return;
@@ -752,14 +752,14 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
       if (prev.size === 0) return prev;
       const next = new Set(
         [...prev].filter((id) => {
-          const r = bills.find((x) => x.id === id);
+          const r = filteredBills.find((x) => x.id === id);
           return r != null && r.status !== "Voided";
         }),
       );
       if (next.size === prev.size) return prev;
       return next;
     });
-  }, [bills, datasetComplete]);
+  }, [filteredBills, datasetComplete]);
 
   /** Changing the status filter resets selection, both sorts and the page. */
   useEffect(() => {
@@ -849,8 +849,9 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
    */
   const [publishing, setPublishing] = useState<{ republish: boolean } | null>(null);
   const publishRunning = useRef(false);
-  /** the bulk-published bills this page waits on, to say how they ended */
-  const [watching, setWatching] = useState<string[]>([]);
+  /** the bulk-published bills, watched on every page (components/PublishWatch.tsx) */
+  const { watching, watch, refused: lastRefused } = usePublishWatch();
+  useReportListRows(rawBills, datasetComplete);
 
   // each refused bill named from the list's rows (TESTING, 2026-12-24)
   const nameOf = useCallback(
@@ -896,32 +897,10 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
     // what was refused at the door stays picked, ready to try again; the queued ones are watched
     setSelectedIds(new Set(result.failed.map((f) => f.id)));
     if (result.queued.length) {
-      setWatching((w) => Array.from(new Set([...w, ...result.queued])));
+      watch(result.queued);
       await loadBills();
     }
-  }, [activeSelectedIds, loadBills, nameOf, showToast]);
-
-  // the bar's count: how many of the watched bills are done on the list just read - only once the
-  // reload after the press is in (`datasetComplete`; quiet polls keep it), never the rows from before
-  const publishProgress = useMemo(
-    () => settled(watching, rawBills, datasetComplete),
-    [watching, rawBills, datasetComplete],
-  );
-
-  // the progress toast while this page's bills publish; gone when they are done or the page is left
-  useEffect(() => {
-    if (watching.length === 0) {
-      showProgress(null);
-      return;
-    }
-    const total = watching.length;
-    showProgress({
-      label: "Publishing to Xero",
-      done: publishProgress.finished,
-      total,
-    });
-  }, [watching, publishProgress, showProgress]);
-  useEffect(() => () => showProgress(null), [showProgress]);
+  }, [activeSelectedIds, loadBills, nameOf, showToast, watch]);
 
   const anyPublishing = useMemo(() => rawBills.some((b) => b.publishing), [rawBills]);
 
@@ -933,20 +912,11 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
     return () => window.clearInterval(timer);
   }, [polling, refreshBills]);
 
-  // the watched bills done: how many went, and each refused one named (they stay ticked)
+  // the run's refused bills are ticked again, ready to try again (the toasts are the provider's)
   useEffect(() => {
-    if (watching.length === 0 || !datasetComplete) return;
-    const state = publishProgress;
-    if (!state.done) return;
-    setWatching([]);
-    const published = publishedSentence(state.published.length);
-    if (published) showToast(published, "info");
-    const refused = failedSummary(state.refused, nameOf);
-    if (refused) showToast(refused, "error");
-    if (state.refused.length) {
-      setSelectedIds((prev) => new Set([...prev, ...state.refused.map((f) => f.id)]));
-    }
-  }, [watching, publishProgress, datasetComplete, nameOf, showToast]);
+    if (lastRefused.seq === 0) return;
+    setSelectedIds((prev) => new Set([...prev, ...lastRefused.ids]));
+  }, [lastRefused]);
 
   /** A deliberate narrowing of the list: search or the filter panel. */
   const hasActiveFilters =

@@ -12,6 +12,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PublishWatchProvider } from "@/components/PublishWatch";
 import { ToastProvider } from "@/components/Toast";
 import { PaymentRequestView } from "@/components/payment-request/PaymentRequestView";
 import { ALL_STATUSES, billList, billListItem } from "@/lib/__fixtures__/bills";
@@ -76,7 +77,9 @@ function serve({
 const show = (easyView = false) =>
   render(
     <ToastProvider>
-      <PaymentRequestView easyView={easyView} />
+      <PublishWatchProvider>
+        <PaymentRequestView easyView={easyView} />
+      </PublishWatchProvider>
     </ToastProvider>,
   );
 
@@ -465,6 +468,33 @@ describe("bulk Publish", () => {
     // the refused one stays ticked, ready to try again
     expect(table().getByRole("checkbox", { name: "Select row Lee Garden" })).toBeChecked();
     expect(table().getByRole("checkbox", { name: "Select row Kee Wah" })).not.toBeChecked();
+  });
+
+  it("drops a refused bill's tick once a search hides it, so a later press can't send it again", async () => {
+    const noCode = "Lee Garden has no account code yet. Add one to publish it.";
+    const pages: unknown[][] = [[KEE, SAM, LEE]];
+    serve({
+      pages,
+      route: (path, init) => {
+        const ids = bulkIds(path, init);
+        if (!ids) return undefined;
+        pages[0] = [done(KEE), done(SAM), done(LEE, noCode)];
+        return bulkAnswer(ids);
+      },
+    });
+    show();
+    await publishThree();
+    await screen.findByText("2 payment requests published.");
+    expect(table().getByRole("checkbox", { name: "Select row Lee Garden" })).toBeChecked();
+
+    const search = screen.getByRole("searchbox");
+    await userEvent.type(search, "Kee");
+    await waitFor(() => expect(table().queryByText("Lee Garden")).toBeNull());
+    await userEvent.clear(search);
+
+    await waitFor(() =>
+      expect(table().getByRole("checkbox", { name: "Select row Lee Garden" })).not.toBeChecked(),
+    );
   });
 
   it("reads the list again while bills are publishing, until they are done", async () => {

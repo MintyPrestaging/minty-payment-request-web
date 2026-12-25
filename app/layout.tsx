@@ -5,6 +5,7 @@ import { SessionExpiredHost } from "@minty/shared/ui";
 import "./globals.css";
 import { ModuleOffDialog } from "@/components/ModuleOffDialog";
 import { ToastProvider } from "@/components/Toast";
+import { PublishWatchProvider } from "@/components/PublishWatch";
 import { ContactLauncher } from "@/components/ui/ContactLauncher";
 import { RetiredDrafts } from "@/components/ui/RetiredDrafts";
 import { SidebarProvider } from "@/components/ui/Sidebar";
@@ -52,24 +53,30 @@ export default function RootLayout({
       </head>
       <body className="m-0 min-w-0 overflow-x-clip antialiased">
         <ToastProvider>
-          {/* The sidebar - menu + My Profile, copied from minty-web (components/ui/Sidebar.tsx):
+          {/* a bulk publish watched on every page, under the toasts it shows */}
+          <PublishWatchProvider>
+            {/* The sidebar - menu + My Profile, copied from minty-web (components/ui/Sidebar.tsx):
               the one place the profile and subscription features meet, as in minty-web's
               app/layout.tsx. */}
-          <SidebarProvider
-            look="classic"
-            profile={
-              MY_PROFILE_ON ? (
-                <ProfilePanel subscriptions={<SubscriptionsOverviewCard />} />
-              ) : undefined
-            }
-          >
-            <div id="app-scroll-root" className="min-h-dvh min-h-screen w-full min-w-0 max-w-full">
-              {children}
-            </div>
-            {/* The Minty cat at the bottom right (drawn only for someone signed in). */}
-            <ContactLauncher />
-          </SidebarProvider>
-          <ModuleOffDialog />
+            <SidebarProvider
+              look="classic"
+              profile={
+                MY_PROFILE_ON ? (
+                  <ProfilePanel subscriptions={<SubscriptionsOverviewCard />} />
+                ) : undefined
+              }
+            >
+              <div
+                id="app-scroll-root"
+                className="min-h-dvh min-h-screen w-full min-w-0 max-w-full"
+              >
+                {children}
+              </div>
+              {/* The Minty cat at the bottom right (drawn only for someone signed in). */}
+              <ContactLauncher />
+            </SidebarProvider>
+            <ModuleOffDialog />
+          </PublishWatchProvider>
         </ToastProvider>
         <SessionExpiredHost />
         <UsageTrackerHost />

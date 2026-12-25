@@ -6,12 +6,13 @@
  * The house toast, the same card in every Minty app (minty-web's
  * components/ui/Toast.tsx is the reference): a white card, a bold type label
  * (Success / Error / Warning / Information), the message in grey and a close
- * button, stacked at the top-right. No per-type colour or icon by decision -
+ * button, stacked at the top-right just under the page's header (2026-12-25: on it, they covered the
+ * company's name and the menu; `stackTop`). No per-type colour or icon by decision -
  * the label carries the type. Auto-dismisses after 4s; errors are role=alert.
  *
  * `showProgress({ label, message, done, total })` (2026-12-24, a bulk publish in the background): the
  * same card with a bar, first in the stack, until `showProgress(null)`. It never times out; its ×
- * tucks it into a small pill at the top-right ("Publishing 1/3") that opens it again.
+ * tucks it into a small pill at the top of the stack ("Publishing 1/3") that opens it again.
  */
 
 import {
@@ -38,6 +39,28 @@ const LABEL: Record<ToastType, string> = {
 };
 
 const DEFAULT_DURATION_MS = 4000;
+
+/** The stack's gap under the header, and the least distance from the window's top. */
+const UNDER_HEADER_PX = 8;
+const EDGE_PX = 16;
+
+/** Where the stack starts: just under the page's header while it shows, else 16px from the top. The
+ * header's height changes (a phone puts the status on its own line), so it is measured, on every
+ * render of the provider (a toast raised) and on scroll and resize. */
+function stackTop(): number {
+  const header = document.querySelector("header");
+  const bottom = header ? header.getBoundingClientRect().bottom : 0;
+  return Math.max(EDGE_PX, Math.round(bottom) + UNDER_HEADER_PX);
+}
+function subscribeToLayout(onChange: () => void): () => void {
+  window.addEventListener("scroll", onChange, { passive: true });
+  window.addEventListener("resize", onChange);
+  return () => {
+    window.removeEventListener("scroll", onChange);
+    window.removeEventListener("resize", onChange);
+  };
+}
+const serverTop = () => EDGE_PX;
 
 type ToastItem = {
   id: number;
@@ -74,6 +97,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   // The portal needs document.body, which only exists on the client.
   const mounted = useSyncExternalStore(noSubscribe, clientTrue, serverFalse);
+  const top = useSyncExternalStore(subscribeToLayout, stackTop, serverTop);
   const idRef = useRef(0);
   const [progress, setProgress] = useState<ToastProgress | null>(null);
   const [progressTucked, setProgressTucked] = useState(false);
@@ -113,7 +137,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {mounted
         ? createPortal(
             <div
-              className="pointer-events-none fixed right-4 top-4 z-[500] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2"
+              className="pointer-events-none fixed right-4 z-[500] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2"
+              style={{ top }}
               aria-live="polite"
               aria-atomic="false"
             >
