@@ -51,6 +51,9 @@ export type PaymentRequestRow = {
   /** Set while the count is unknown: not loaded yet, or the lookup failed (never read as 0). */
   bankslipState?: "loading" | "error";
   xeroActive?: boolean;
+  /** an invoice in the current Xero organisation (the API's `in_xero`, 2026-12-25): the row menu
+   *  offers Republish even when the last publish was refused; the published mark stays `xeroActive`'s */
+  inXero?: boolean;
   description?: string;
   /** a bulk publish's job is on it (2026-12-24) */
   publishing?: boolean;
@@ -612,7 +615,7 @@ export function PaymentRequestTable({
     rowMenuRow?.status === "Voided" ||
     ((rowMenuRow?.status === "Paid" || rowMenuRow?.status === "Partially Paid") && !isElevated) ||
     isViewOnly;
-  const rowMenuPublishedToXero = rowMenuRow?.xeroActive === true;
+  const rowMenuPublishedToXero = rowMenuRow?.xeroActive === true || rowMenuRow?.inXero === true;
   const showRowMenuPublish =
     isElevated &&
     !mintyOnly &&

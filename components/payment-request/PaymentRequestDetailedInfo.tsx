@@ -393,7 +393,7 @@ export function PaymentRequestDetailedInfo({
                     ? "box-border h-11 min-h-[44px] w-full rounded-2xl border border-action-danger bg-surface-card px-3 text-base text-text-primary placeholder:text-text-secondary focus:border-action-danger focus:outline-none focus:ring-2 focus:ring-action-danger/20 sm:min-h-11 sm:text-sm"
                     : paymentRequestDetailModalTextInputClass
                 }
-                placeholder="MBIOVI-115803031626"
+                placeholder="Enter a payment number"
                 disabled={disabled}
               />
               {billNoError ? (

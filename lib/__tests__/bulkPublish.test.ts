@@ -105,6 +105,13 @@ describe("settled", () => {
     ...part,
   });
 
+  it("counts nothing while the rows are from before the press (the bar opened on N of N, 2026-12-25)", () => {
+    const rows = [row("a", { published: "published" }), row("b", {})];
+    const state = settled(["a", "b"], rows, false);
+    expect(state).toEqual({ done: false, finished: 0, published: [], refused: [] });
+    expect(settled(["a", "b"], rows, true).finished).toBe(2);
+  });
+
   it("is not done while any watched bill is publishing", () => {
     const state = settled(
       ["a", "b"],

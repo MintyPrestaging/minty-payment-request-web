@@ -1328,7 +1328,7 @@ export function PaymentRequestModal({
                       ? "border-action-danger focus:border-action-danger focus:ring-action-danger/20"
                       : "border-border-input focus:border-border-focus focus:ring-border-focus/25")
                   }
-                  placeholder="MBIOVI-115803031626"
+                  placeholder="Enter a payment number"
                 />
                 {fieldErrors.billNo ? (
                   <p

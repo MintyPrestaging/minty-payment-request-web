@@ -154,6 +154,14 @@ describe("the search box", () => {
 
     expect(screen.getByRole("searchbox")).toHaveAttribute("enterkeyhint", "search");
   });
+
+  // jsdom lays nothing out: the class is the check here, the 1440px screenshot the real one
+  it("keeps a usable width when rows are ticked (it shrank to 'Se' at 1440px, 2026-12-25)", () => {
+    show({ bulkActionsEnabled: true, bulkSelectedCount: 2 });
+
+    const form = screen.getByRole("searchbox").closest("form")!;
+    expect(form.className).toMatch(/(^|\s)sm:min-w-\[/);
+  });
 });
 
 describe("the filter panel", () => {

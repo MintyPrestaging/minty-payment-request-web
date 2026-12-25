@@ -185,6 +185,13 @@ describe("the dialog", () => {
       expect(within(dialog()).getByLabelText(/Payment No\./)).toHaveValue("MBIOVI-1"),
     );
   });
+
+  it("prompts for a Payment No. without showing another company's (2026-12-25)", () => {
+    show();
+
+    const field = within(dialog()).getByLabelText(/Payment No\./);
+    expect(field).toHaveAttribute("placeholder", "Enter a payment number");
+  });
 });
 
 describe("what it refuses", () => {

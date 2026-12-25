@@ -357,12 +357,15 @@ export function withInvoiceSuggestions(
     parts.push(
       `The invoice reads differently for: ${noted.map((f) => FIELD_NAMES[f]).join(", ")}. Nothing has been changed.`,
     );
-  if (detectedName)
+  if (detectedName) {
+    // a name that ends its own sentence ("Harbour Fresh Seafood Co.") takes no second full stop
+    const named = /[.!?]$/.test(detectedName) ? detectedName : `${detectedName}.`;
     parts.push(
       values.newContact
-        ? `The invoice names a supplier that is not in your list: ${detectedName}. It is added as a new supplier when you save this payment.`
-        : `The invoice names a supplier that is not in your list: ${detectedName}. You can add it as a new supplier.`,
+        ? `The invoice names a supplier that is not in your list: ${named} It is added as a new supplier when you save this payment.`
+        : `The invoice names a supplier that is not in your list: ${named} You can add it as a new supplier.`,
     );
+  }
   if (s.exchange && filled.includes("amount"))
     parts.push(
       `The amount was converted from ${s.exchange.original_currency} ${s.exchange.original_amount}.`,

@@ -543,7 +543,7 @@ export function PaymentRequestToolbar({
 
         {/* A phone: search on its own line, its buttons on the next (Bulk Actions included - the owner's
             mobile-first rule, 2026-11-19); one line from 640px. */}
-        <div className="flex w-full min-w-0 flex-row flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-2 xl:w-auto xl:max-w-3xl xl:flex-1">
+        <div className="flex w-full min-w-0 flex-row flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-2 xl:w-auto xl:min-w-min xl:max-w-3xl xl:flex-1">
           <label htmlFor="payment-request-search" className="sr-only">
             Search by supplier, description or amount
           </label>
@@ -553,7 +553,7 @@ export function PaymentRequestToolbar({
           so a keydown test can never fire there. Submitting works on both.
         */}
           <form
-            className="relative w-full min-w-0 sm:w-auto sm:flex-1"
+            className="relative w-full min-w-0 sm:w-auto sm:min-w-[6rem] sm:flex-1"
             onSubmit={(e) => {
               e.preventDefault();
               onSearchSubmit?.();
@@ -572,7 +572,7 @@ export function PaymentRequestToolbar({
               suppressHydrationWarning
             />
           </form>
-          <div className="flex min-w-0 flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap sm:whitespace-nowrap">
             <div ref={filterWrapRef} className="relative">
               <button
                 ref={filterButtonRef}

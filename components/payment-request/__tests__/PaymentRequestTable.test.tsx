@@ -346,6 +346,22 @@ describe("Xero on each row (Xero optional, 2026-11-10)", () => {
     expect(screen.getByRole("menuitem", { name: "Republish" })).toBeInTheDocument();
   });
 
+  it("a row Xero refused after it was in Xero offers Republish, without the published mark (2026-12-25)", async () => {
+    const refused = billRow({
+      id: "r-refused",
+      contactTitle: "Corner Bakery",
+      status: "Payment Requested",
+      xeroActive: false,
+      inXero: true,
+    });
+    show({ rows: [refused] });
+
+    expect(table().queryByAltText("Published to Xero")).toBeNull();
+    await openMenu("Corner Bakery");
+    expect(screen.getByRole("menuitem", { name: "Republish" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Publish" })).toBeNull();
+  });
+
   it("a company keeping its books in Minty sees no Xero mark and no Publish or Republish", async () => {
     const unpublished = billRow({
       id: "r-new",

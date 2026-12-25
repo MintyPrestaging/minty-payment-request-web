@@ -543,6 +543,8 @@ export type BillListItem = {
   publishing?: boolean;
   /** why the background publish didn't publish it (only while not published) */
   publish_refused_reason?: string | null;
+  /** an invoice in the company's current Xero organisation (2026-12-25): Republish, not Publish */
+  in_xero?: boolean;
 };
 
 export type BillDetail = BillListItem & {

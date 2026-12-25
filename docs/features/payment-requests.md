@@ -17,7 +17,12 @@ this page is what the person sees and where each piece of the screen lives.
   typed - "The first amount is more than the second. Make the first amount the smaller one."
   (compared with `parseAmount`, only once both are filled) and "The start date is after the end
   date. Choose a start on or before the end." - and Apply is disabled with its reason beside it
-  until the range is in order.
+  until the range is in order. The search matches amounts only when the query reads as one
+  (`isAmountQuery`: digits with commas and a decimal point, optionally behind a currency code or
+  "$" - "1,324", "HKD 1324", "HK$1,324.00"); a text query with digits in it ("BG3x", "Shop 24")
+  matches supplier, reference and description only, never a total that shares its digits
+  (2026-12-25). The box keeps at least 6rem: with rows ticked at 1440px the status tabs wrap
+  rather than squeeze it (it shrank to "Se", 2026-12-25).
 - Two renderings of the same rows: the **table** (`PaymentRequestTable.tsx`) and the
   **easy view** (`PaymentRequestEasyView.tsx`, cards with a row-actions menu —
   `role="menu"`, "More options for <supplier>"), toggled in the header
@@ -72,7 +77,9 @@ is edited; a new supplier's name over 100 characters says "Keep the supplier's n
 characters or fewer." under the field as it is typed, and the create option is held until it
 is shorter - the API refuses the same, since `Bill.contact_name` holds 100), the **account code** (a combobox over
 `entity_bill_account_xero`), bill number (with a suggested reference from
-`GET /api/bills/suggested-reference/`), invoice date and due date (`#pr-invoice-date`,
+`GET /api/bills/suggested-reference/`; the field's placeholder is "Enter a payment number" in
+the dialog and on the page's edit - never a sample number with another company's prefix,
+2026-12-25), invoice date and due date (`#pr-invoice-date`,
 `#pr-due-date`, native date inputs behind a formatted overlay — `DateTextField.tsx`), and
 the attachments drop zone (`input[aria-label="Choose files to attach"]`; pdf, jpg, png,
 html — **no spreadsheets since 2026-10-09**, so every accepted type is one the browser can
@@ -347,7 +354,7 @@ is fresh.
 - the header with the status badge (`PaymentRequestDetailStatusBadge`) and the **action
   bar** (`BillActionBar.tsx`): Edit / Save / Cancel, the draft's Submit button, and the
   _payment actions_ menu (`aria-label="More payment actions"` → `role="menu"` "Payment
-  actions") with **Publish** (or **Republish** once `bill.published === "published"`) and
+  actions") with **Publish** (or **Republish** once `bill.published === "published"`, or the API's `in_xero` says it has an invoice in Xero - a republish Xero refused as paid or deleted leaves `published` "failed", 2026-12-25; the list's row menu the same, from `inXero`, while the published mark stays `xeroActive`'s) and
   **Void** / Delete; while a publish runs, the full-screen publishing overlay covers the page
   (see "While a publish runs" below) and the trigger is disabled; a failure is an error toast (`components/Toast.tsx`,
   `role="alert"`). Elevated roles only for publish, void, return and payments
@@ -429,8 +436,10 @@ background (2026-12-24):** `lib/bulkPublish.ts`'s `publishMany` hands the bills 
 bill queued for its job or refused at the door (a draft, being published already). No overlay: a
 progress toast (`Toast.tsx`'s `showProgress`, the house toast card with a bar, first in the stack and
 never timing out) says "Publishing to Xero" with a bar and "7 of 20 done", filling as the bills
-finish (`settled`'s `finished`); its × tucks it into a small pill at the top-right ("Publishing
-7/20", with a thin bar) that opens it again. A
+finish (`settled`'s `finished`, counted only once the reload after the press is in -
+`datasetComplete` - so the bar starts at "0 of N", not at "N of N" from the rows before the press,
+2026-12-25; a big run can still jump, as the job takes the bills in batches); its × tucks it into a
+small pill at the top-right ("Publishing 7/20", with a thin bar) that opens it again. A
 bill refused at the door is named at once in an error toast. While any row is `publishing`, the list is read again
 every 5 s, quietly (no loading state, no bank-slip refetch; `readBills(true)`); each such row says
 "Publishing to Xero…" under the supplier (`PublishStateLine`, every view). When the bills this page

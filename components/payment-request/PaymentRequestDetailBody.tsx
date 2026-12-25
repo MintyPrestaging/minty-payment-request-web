@@ -1353,6 +1353,8 @@ export function PaymentRequestDetailBody({ onBillUpdated }: PaymentRequestDetail
   const xeroPublishedToMenu = useMemo(() => {
     if (!bill) return false;
     if ((bill.published ?? "").trim() === "published") return true;
+    // in Xero, though its last publish was refused there (paid or deleted in Xero, 2026-12-25)
+    if (bill.in_xero === true) return true;
     return billStatusNormalized === "authorised" || billStatusNormalized === "authorized";
   }, [bill, billStatusNormalized]);
   const actionOverflowShowPublish = useMemo(

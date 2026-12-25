@@ -635,6 +635,36 @@ describe("an archived supplier at publish", () => {
   });
 });
 
+// A bill Xero refused after it was in Xero (paid or deleted there) reads `published: "failed"`; the
+// API's `in_xero` says it has an invoice there, so the menu offers Republish (2026-12-25).
+describe("Publish or Republish on the bill's menu", () => {
+  const base = {
+    id: BILL_ID,
+    status: "submitted",
+    contact: "Young Bros Transport",
+    reference: "PR-0001",
+    attachments: [billAttachment()],
+  };
+
+  it("offers Republish for a bill still in Xero after a refused republish", async () => {
+    serve({ detail: bill({ ...base, published: "failed", in_xero: true }) });
+    show();
+    await loaded();
+    await userEvent.click(screen.getByRole("button", { name: "More payment actions" }));
+    expect(await screen.findByRole("menuitem", { name: "Republish" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Publish" })).toBeNull();
+  });
+
+  it("offers Publish for a failed bill that never reached Xero", async () => {
+    serve({ detail: bill({ ...base, published: "failed", in_xero: false }) });
+    show();
+    await loaded();
+    await userEvent.click(screen.getByRole("button", { name: "More payment actions" }));
+    expect(await screen.findByRole("menuitem", { name: "Publish" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Republish" })).toBeNull();
+  });
+});
+
 // A republish of a bill paid or deleted in Xero (2026-12-24, the bill page only): the API's 409 code
 // opens a dialog that stays until a button is pressed; Republish makes a deleted bill again.
 describe("a bill paid or deleted in Xero", () => {

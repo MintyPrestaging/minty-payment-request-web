@@ -117,11 +117,15 @@ export type Settled = {
 };
 
 /** Reads the watched bills off the list: still publishing, published, or refused with the reason the
- * server wrote. A bill not on the list (another page, a filter) counts as done. */
+ * server wrote. A bill not on the list (another page, a filter) counts as done. `current` false: the
+ * rows were read before the press (the reload is still on its way), so nothing counts yet - the bar
+ * opened on "N of N" from the old rows, then fell to 0 (2026-12-25). */
 export function settled(
   watched: readonly string[],
   rows: readonly Pick<BillListItem, "id" | "published" | "publishing" | "publish_refused_reason">[],
+  current = true,
 ): Settled {
+  if (!current) return { done: false, finished: 0, published: [], refused: [] };
   const byId = new Map(rows.map((r) => [r.id, r]));
   const out: Settled = { done: true, finished: 0, published: [], refused: [] };
   for (const id of watched) {

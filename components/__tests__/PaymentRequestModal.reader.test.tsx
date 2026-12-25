@@ -296,6 +296,34 @@ describe("the invoice reader", () => {
     expect(seen.submits[0]).not.toHaveProperty("xero_contact_id");
   });
 
+  it("a new supplier's name ending in a full stop is not given a second one (2026-12-25)", async () => {
+    serve({
+      extract: () =>
+        json(200, {
+          ...READ,
+          suggestions: {
+            ...READ.suggestions,
+            supplier: field("", "medium", {
+              contact_id: "",
+              detected_name: "Harbour Fresh Seafood Co.",
+              new_supplier_token: "signed",
+              applied: false,
+            }),
+          },
+        }),
+    });
+    show();
+    await attachAndRead(pdf());
+    await waitFor(() => expect(byId("pr-contact")).toHaveValue("Harbour Fresh Seafood Co."));
+    const said = [...document.querySelectorAll('[role="status"]')]
+      .map((n) => n.textContent)
+      .join(" ");
+    expect(said).toContain(
+      "not in your list: Harbour Fresh Seafood Co. It is added as a new supplier",
+    );
+    expect(said).not.toContain("Co..");
+  });
+
   it("typing over the read supplier drops it: Confirm then asks for a supplier", async () => {
     const seen = serve({
       extract: () =>

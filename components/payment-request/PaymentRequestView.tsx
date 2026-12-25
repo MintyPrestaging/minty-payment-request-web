@@ -124,6 +124,7 @@ function mapBillToRow(bill: BillListItem, entityCurrency = ""): PaymentRequestRo
     paidDate: bill.paid_at ? formatDate(bill.paid_at) : "",
     bankslip: "",
     xeroActive,
+    inXero: bill.in_xero === true,
     publishing: bill.publishing ?? false,
     publishRefusedReason: bill.publish_refused_reason ?? "",
   };
@@ -900,8 +901,12 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
     }
   }, [activeSelectedIds, loadBills, nameOf, showToast]);
 
-  // the bar's count: how many of the watched bills are done on the list just read
-  const publishProgress = useMemo(() => settled(watching, rawBills), [watching, rawBills]);
+  // the bar's count: how many of the watched bills are done on the list just read - only once the
+  // reload after the press is in (`datasetComplete`; quiet polls keep it), never the rows from before
+  const publishProgress = useMemo(
+    () => settled(watching, rawBills, datasetComplete),
+    [watching, rawBills, datasetComplete],
+  );
 
   // the progress toast while this page's bills publish; gone when they are done or the page is left
   useEffect(() => {

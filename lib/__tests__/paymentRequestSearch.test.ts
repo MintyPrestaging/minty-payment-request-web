@@ -84,6 +84,37 @@ describe("rowMatchesSearch, exact mode", () => {
   });
 });
 
+// A text query with digits in it ("BG3x", "Shop 24") is text, never an amount: it listed every bill
+// whose total held those digits, and a header tick then published bills nobody meant (2026-12-25).
+describe("a text query with digits in it", () => {
+  const row = billRow({
+    contactTitle: "Harbour Fresh",
+    contactCaption: "Fish",
+    invoiceTotal: "1,324.00",
+  });
+
+  it("does not match totals in either mode", () => {
+    expect(rowMatchesSearch(row, "BG3x", "contains")).toBe(false);
+    expect(rowMatchesSearch(row, "Shop 24", "contains")).toBe(false);
+    expect(rowMatchesSearch(row, "BG3x", "exact")).toBe(false);
+    expect(rowMatchesSearch(billRow({ invoiceTotal: "3.00" }), "BG3", "exact")).toBe(false);
+  });
+
+  it("still matches the supplier or description that holds it", () => {
+    expect(rowMatchesSearch(billRow({ contactTitle: "Shop 24 Ltd" }), "Shop 24", "contains")).toBe(
+      true,
+    );
+  });
+
+  it("keeps amount-like queries: a currency code or sign, separators, a point", () => {
+    expect(rowMatchesSearch(row, "1,324", "contains")).toBe(true);
+    expect(rowMatchesSearch(row, "HKD 1324", "contains")).toBe(true);
+    expect(rowMatchesSearch(row, "HK$1,324.00", "exact")).toBe(true);
+    expect(rowMatchesSearch(row, "$ 324", "contains")).toBe(true);
+    expect(rowMatchesSearch(row, "1324.00", "exact")).toBe(true);
+  });
+});
+
 describe("the unpaid amount", () => {
   it("is not searched in either mode - only the invoice total is", () => {
     const row = billRow({ invoiceTotal: "6,000.00", unpaidAmount: "HK$ 1,234.00" });

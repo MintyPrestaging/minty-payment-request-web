@@ -19,8 +19,19 @@ export function normalizeAmountForSearch(s: string): string {
   return s.replace(/[^0-9.]/g, "");
 }
 
+/**
+ * Whether the query reads as an amount: digits with separators and a point, optionally after a
+ * currency code and a space or a sign (`"3,000"`, `"HKD 3000"`, `"HK$1,500.00"`, `"$ 300"`). Any
+ * other letter makes it text - `"BG3x"` and `"Shop 24"` listed every bill whose total held those
+ * digits (2026-12-25).
+ */
+export function isAmountQuery(q: string): boolean {
+  return /^\s*(?:[a-z]{3}\s+|[a-z]{0,3}\$\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+)\s*$/i.test(q);
+}
+
 /** The query as a number, or null when it isn't one. `"3,000"` → 3000. */
 function queryAsAmount(q: string): number | null {
+  if (!isAmountQuery(q)) return null;
   const normalized = normalizeAmountForSearch(q);
   // Guard the empty/"." cases: Number("") is 0, which would match every 0.00 row.
   if (!normalized || normalized === ".") return null;
@@ -61,6 +72,7 @@ export function rowMatchesSearch(
 
   if (row.contactTitle.toLowerCase().includes(lower)) return true;
   if (row.contactCaption?.toLowerCase().includes(lower)) return true;
+  if (!isAmountQuery(q)) return false;
   const qNum = normalizeAmountForSearch(q);
   if (!qNum || qNum === ".") return false;
   return normalizeAmountForSearch(row.invoiceTotal ?? "").includes(qNum);
