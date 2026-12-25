@@ -24,6 +24,8 @@ export class ApiError extends Error {
   public requestId: string | null = null;
   /** Seconds the API asks to wait before trying again (`Retry-After`, a busy Xero's 503; 2026-12-24). */
   public retryAfter: number | null = null;
+  /** The shared error format's `fields`: one sentence per refused field, for inline messages. */
+  public fields: Record<string, string> | null;
 
   constructor(
     public status: number,
@@ -35,7 +37,35 @@ export class ApiError extends Error {
     super(message);
     this.name = "ApiError";
     this.detail = detail ?? message;
+    this.fields = fieldsOf(body);
   }
+}
+
+/**
+ * The server's words in a refusal: the shared error format's `error` (`minty_shared.django.errors`,
+ * `{error, fields?, ...extra}`; 2026-12-25), else the older `detail`, else `message` - so the app
+ * reads the API before and after it moves to the shared format.
+ */
+export function serverWords(body: unknown): unknown {
+  if (!body || typeof body !== "object") return undefined;
+  const b = body as { error?: unknown; detail?: unknown; message?: unknown };
+  return b.error ?? b.detail ?? b.message;
+}
+
+/** The sentence a refusal's body carries, or `fallback` when it carries none. */
+function sentenceOf(body: unknown, fallback: string): string {
+  const words = serverWords(body);
+  return typeof words === "string" ? words : fallback;
+}
+
+/** `fields` of the shared error format, string sentences only; null when there are none. */
+function fieldsOf(body: unknown): Record<string, string> | null {
+  const raw = body && typeof body === "object" ? (body as { fields?: unknown }).fields : undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out = Object.fromEntries(
+    Object.entries(raw as Record<string, unknown>).filter(([, v]) => typeof v === "string"),
+  ) as Record<string, string>;
+  return Object.keys(out).length > 0 ? out : null;
 }
 
 /** 422 from billing API when `reference` duplicates another bill in the entity. */
@@ -241,7 +271,7 @@ async function apiResponse(path: string, options: RequestInit = {}): Promise<Res
         redirectToLogin();
         throw new ApiError(401, "Your session expired. Taking you back to sign in.");
       }
-      const deniedRaw = denied?.detail ?? denied?.message;
+      const deniedRaw = serverWords(denied);
       const deniedMsg = normalizeApiErrorDetail(deniedRaw, "").trim();
       throw new ApiError(
         401,
@@ -257,7 +287,7 @@ async function apiResponse(path: string, options: RequestInit = {}): Promise<Res
     // Payment Request is off - its free trial ended mid-session, say (2026-12-04): the dialog says
     // so, with the way to Module & Subscription, in place of an error toast per action.
     if (isModuleOff(res.status, body)) announceModuleOff(reasonOf(body));
-    const rawDetail = body.detail ?? body.message;
+    const rawDetail = serverWords(body);
     const msg = resolveApiErrorMessage(res.status, rawDetail, res.statusText);
     // `detail` keeps the server's own words for the shape-detectors above;
     // `msg` is the scrubbed copy the user actually reads.
@@ -1091,19 +1121,18 @@ export const CONTACT_ARCHIVED = "contact_archived";
 
 /**
  * The bill's supplier is archived in Xero (the user, 2026-12-11): the publish answers 409
- * `{detail, code: "contact_archived", contact: {id, name}}` and sends nothing - the API's sentence and
+ * `{error, code: "contact_archived", contact: {id, name}}` (`detail` before the shared format) and sends nothing - the API's sentence and
  * the supplier, or null for any other error. The page shows the sentence in a one-button dialog.
  */
 export function contactArchivedOf(
   err: unknown,
 ): { sentence: string; contact: RestoredContact | null } | null {
   if (!(err instanceof ApiError) || err.status !== 409) return null;
-  const body = err.body as
-    { detail?: unknown; code?: unknown; contact?: unknown } | null | undefined;
+  const body = err.body as { code?: unknown; contact?: unknown } | null | undefined;
   if (body?.code !== CONTACT_ARCHIVED) return null;
   const contact = body.contact as Partial<RestoredContact> | null | undefined;
   return {
-    sentence: typeof body.detail === "string" ? body.detail : err.message,
+    sentence: sentenceOf(body, err.message),
     contact:
       typeof contact?.id === "string" && typeof contact.name === "string"
         ? { id: contact.id, name: contact.name }
@@ -1118,12 +1147,9 @@ export type XeroRefusal = { code: "xero_paid" | "xero_deleted"; sentence: string
 /** The 409 `xero_paid` / `xero_deleted` of a single publish, or null for any other error. */
 export function xeroRefusalOf(err: unknown): XeroRefusal | null {
   if (!(err instanceof ApiError) || err.status !== 409) return null;
-  const body = err.body as { detail?: unknown; code?: unknown } | null | undefined;
+  const body = err.body as { code?: unknown } | null | undefined;
   if (body?.code !== "xero_paid" && body?.code !== "xero_deleted") return null;
-  return {
-    code: body.code,
-    sentence: typeof body.detail === "string" ? body.detail : err.message,
-  };
+  return { code: body.code, sentence: sentenceOf(body, err.message) };
 }
 
 /** `POST /bills/{id}/publish/`'s answer. */
@@ -1149,7 +1175,7 @@ export type DuplicateBill = {
 
 /**
  * The duplicate reminder (owner's decisions doc DUP1, 2026-11-19): a bill save answers 409
- * `{detail, duplicates}` when another bill (not voided, not this one) has the same date, supplier
+ * `{error, duplicates}` (`detail` before the shared format) when another bill (not voided, not this one) has the same date, supplier
  * and amount, and saves nothing; the same body again with `confirm_duplicate: true` saves it. The
  * API's sentence and the matching bills, or null for any other error.
  */
@@ -1157,11 +1183,11 @@ export function duplicateBillsOf(
   err: unknown,
 ): { sentence: string; duplicates: DuplicateBill[] } | null {
   if (!(err instanceof ApiError) || err.status !== 409) return null;
-  const body = err.body as { detail?: unknown; duplicates?: unknown } | null | undefined;
+  const body = err.body as { duplicates?: unknown } | null | undefined;
   const list = body?.duplicates;
   if (!Array.isArray(list) || list.length === 0) return null;
   return {
-    sentence: typeof body?.detail === "string" ? body.detail : err.message,
+    sentence: sentenceOf(body, err.message),
     duplicates: list as DuplicateBill[],
   };
 }

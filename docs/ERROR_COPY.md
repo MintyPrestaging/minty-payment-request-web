@@ -33,8 +33,15 @@ Two clients, both normalising:
 notice shows nothing and never throws. This app's own payer-portal client (`lib/payerPortal.ts`,
 `PortalError`) was deleted with the portal pages on 2026-10-01.
 
+**The server's words** (`serverWords`, 2026-12-25): the shared error format's `error`
+(`minty_shared.django.errors`, `{error, fields?, ...extra}`), else the older `detail`, else
+`message` - so the app reads minty-payment-request-api before and after it moves to the shared
+format. Routing keys (`code`, `reason`, `contact`, `duplicates`) are read as before. The format's
+`fields` (one sentence per refused field) are kept on `ApiError.fields` (string values only,
+`null` when none) for inline messages; nothing draws them yet.
+
 `resolveApiErrorMessage` decides what a user sees. It shows the server's own
-`detail` only when that text survives two guards:
+words only when that text survives two guards:
 
 - **`normalizeApiErrorDetail`** flattens what the server sent into a string.
   django-ninja answers a schema failure with `detail: [{type, loc, msg}, ...]`;

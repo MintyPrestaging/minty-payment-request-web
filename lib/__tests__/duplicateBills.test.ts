@@ -20,6 +20,11 @@ describe("duplicateBillsOf", () => {
     expect(duplicateBillsOf(err)).toEqual({ sentence: SENTENCE, duplicates: [MATCH] });
   });
 
+  it("reads the sentence from the shared error format's error", () => {
+    const err = new ApiError(409, "shown", "shown", { error: SENTENCE, duplicates: [MATCH] });
+    expect(duplicateBillsOf(err)).toEqual({ sentence: SENTENCE, duplicates: [MATCH] });
+  });
+
   it("is null for another 409, another status, an empty list or no body", () => {
     expect(duplicateBillsOf(new ApiError(409, "x", "x", { detail: "x" }))).toBeNull();
     expect(

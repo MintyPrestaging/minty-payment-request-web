@@ -13,6 +13,7 @@ import { bill, billListItem } from "@/lib/__fixtures__/bills";
 import { tokenExpiringIn, unsignedToken } from "@/lib/__fixtures__/tokens";
 import {
   ApiError,
+  contactArchivedOf,
   createBill,
   deleteBillAttachment,
   fetchBills,
@@ -389,5 +390,75 @@ describe("a publish that restored an archived supplier first (the owner, 2026-12
     const err = await publishBill("b-1").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).message).toBe(detail);
+  });
+});
+
+// The shared error format (`minty_shared.django.errors`, 2026-12-25): every API is moving to
+// `{error, fields?, ...extra}`. The web reads `error` first and still `detail`, so it works with the
+// API before and after the move; routing keys (`code`, `contact`, `duplicates`) ride along unchanged.
+describe("the shared error format", () => {
+  it("shows the envelope's sentence and keeps it as the server's own words", async () => {
+    fetchMock.mockResolvedValueOnce(
+      answer(409, { error: "This payment request is being published already." }),
+    );
+    const err = (await publishBill("b-1").catch((e: unknown) => e)) as ApiError;
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.message).toBe("This payment request is being published already.");
+    expect(err.detail).toBe("This payment request is being published already.");
+  });
+
+  it("reads error before detail when both are sent", async () => {
+    fetchMock.mockResolvedValueOnce(
+      answer(422, { error: "Mind checking amount? That didn't look quite right.", detail: "old" }),
+    );
+    const err = (await createBill({}).catch((e: unknown) => e)) as ApiError;
+    expect(err.message).toBe("Mind checking amount? That didn't look quite right.");
+  });
+
+  it("keeps each refused field's sentence for inline messages", async () => {
+    fetchMock.mockResolvedValueOnce(
+      answer(422, {
+        error: "I still need amount to continue.",
+        fields: { amount: "The amount is still empty. Add the amount to continue.", bad: 3 },
+      }),
+    );
+    const err = (await createBill({}).catch((e: unknown) => e)) as ApiError;
+    expect(err.fields).toEqual({
+      amount: "The amount is still empty. Add the amount to continue.",
+    });
+  });
+
+  it("has no fields when the refusal names none", async () => {
+    fetchMock.mockResolvedValueOnce(answer(404, { error: "Bill not found" }));
+    const err = (await publishBill("b-1").catch((e: unknown) => e)) as ApiError;
+    expect(err.fields).toBeNull();
+  });
+
+  it("shows a live token's 401 sentence from error", async () => {
+    fetchMock.mockResolvedValueOnce(
+      answer(401, { error: "You are not a member of that company any more." }),
+    );
+    const err = (await fetchBills().catch((e: unknown) => e)) as ApiError;
+    expect(err.message).toBe("You are not a member of that company any more.");
+    expect(getAuth()?.token).toBe(TOKEN);
+  });
+
+  it("reads xero_paid / xero_deleted and contact_archived from the envelope", async () => {
+    fetchMock.mockResolvedValueOnce(answer(409, { error: "Paid.", code: "xero_paid" }));
+    expect(xeroRefusalOf(await publishBill("b-1").catch((e: unknown) => e))).toEqual({
+      code: "xero_paid",
+      sentence: "Paid.",
+    });
+    fetchMock.mockResolvedValueOnce(
+      answer(409, {
+        error: "24 Locks is archived in Xero, so this wasn't published.",
+        code: "contact_archived",
+        contact: { id: "c-1", name: "24 Locks" },
+      }),
+    );
+    expect(contactArchivedOf(await publishBill("b-1").catch((e: unknown) => e))).toEqual({
+      sentence: "24 Locks is archived in Xero, so this wasn't published.",
+      contact: { id: "c-1", name: "24 Locks" },
+    });
   });
 });
