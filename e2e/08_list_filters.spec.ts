@@ -380,34 +380,32 @@ for (const width of [1280, 1440]) {
 }
 
 // Bulk Publish when a bill's supplier is archived (the owner, 2026-12-02 - replaces C4's map-now
-// form): the publish restores it and goes on, and the list names it in a toast - at a phone's width
-// first (the card list picks rows too), then the table.
+// form): no dialog - since 2026-12-24 the ticked bills go to the server's job in ONE request
+// (`POST /bills/publish/`), which restores the supplier and publishes; the list watches the rows and
+// says how many were published - at a phone's width first (the card list picks rows too), then the
+// table. (Until 2026-12-29 this stubbed the per-bill publish the list no longer sends.)
 for (const width of [360, 1024, 1440]) {
-  test(`bulk Publish restores an archived supplier and says so, at ${width}px`, async ({
+  test(`bulk Publish sends an archived supplier's bill with the rest and says they're published, at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
-    await stubApi(page, { bills: ROWS });
     const published: string[] = [];
-    const reply = (route: import("@playwright/test").Route, status: number, body: unknown) =>
-      route.fulfill({
-        status,
+    await stubApi(page, {
+      bills: (pageNum: number) =>
+        pageNum === 1
+          ? ROWS.map((r) => (published.includes(r.id) ? { ...r, published: "published" } : r))
+          : [],
+    });
+    await page.route("**/api/v1/bills/publish/", async (route) => {
+      if (route.request().method() === "OPTIONS") return route.fallback();
+      const ids = (route.request().postDataJSON() as { bill_ids: string[] }).bill_ids;
+      published.push(...ids);
+      return route.fulfill({
+        status: 200,
         headers: cors(route),
         contentType: "application/json",
-        body: JSON.stringify(body),
+        body: JSON.stringify({ queued: ids, failed: [] }),
       });
-    await page.route("**/api/v1/bills/*/publish/", async (route) => {
-      if (route.request().method() === "OPTIONS") return route.fallback();
-      const id = new URL(route.request().url()).pathname.split("/").at(-3)!;
-      published.push(id);
-      const row = ROWS.find((r) => r.id === id) ?? {};
-      return reply(
-        route,
-        200,
-        id === "b-3000"
-          ? { ...row, restored_contacts: [{ id: "mc-3000", name: "Exact Three Thousand" }] }
-          : row,
-      );
     });
     await handoff(page, creds(), pagesOf(creds()).list);
     await expect(page.getByRole("searchbox")).toBeVisible();
@@ -431,12 +429,45 @@ for (const width of [360, 1024, 1440]) {
       .click();
     await page.getByRole("menuitem", { name: "Publish" }).click();
 
-    await expect(page.getByText("Restored Exact Three Thousand to publish.")).toBeVisible();
+    await expect(page.getByText("2 payment requests published.")).toBeVisible();
     await expect(page.getByRole("dialog", { name: /archived in Xero/ })).toHaveCount(0);
     expect([...published].sort()).toEqual(["b-300", "b-3000"]);
     await expectNoSideScroll(page, width);
     if (process.env.E2E_SHOTS) {
       await page.screenshot({ path: `${process.env.E2E_SHOTS}/bulk_restored_${width}.png` });
     }
+  });
+}
+
+// The toolbar with rows ticked (TESTING 2026-12-29: at 1440px "Bulk Actions (2)" pushed Voided to a
+// second line and squeezed the search to its 96px floor). The status tabs keep one line and the
+// search keeps room to read, before and after a tick, from the tabs' width (925px) up.
+for (const width of [1024, 1280, 1440, 1536]) {
+  test(`ticking rows moves nothing on the toolbar, at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await stubApi(page, { bills: ROWS });
+    await handoff(page, creds(), pagesOf(creds()).list);
+    await expect(page.getByRole("searchbox")).toBeVisible();
+    const look = async () => ({
+      tops: await page
+        .getByRole("tab")
+        .evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top))),
+      search: await page
+        .getByRole("searchbox")
+        .evaluate((e) => Math.round(e.getBoundingClientRect().width)),
+    });
+    const before = await look();
+    for (const supplier of ["Exact Three Thousand", "Three Hundred"]) {
+      await page
+        .getByRole("checkbox", { name: `Select row ${supplier}` })
+        .filter({ visible: true })
+        .first()
+        .check();
+    }
+    const after = await look();
+    expect(new Set(after.tops).size).toBe(1);
+    expect(after.tops).toEqual(before.tops);
+    expect(after.search).toBeGreaterThanOrEqual(240);
+    await expectNoSideScroll(page, width);
   });
 }

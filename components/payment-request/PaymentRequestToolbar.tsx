@@ -428,7 +428,7 @@ export function PaymentRequestToolbar({
 
   return (
     <>
-      <div className="mx-auto flex w-full min-w-0 max-w-[1920px] flex-col gap-3 bg-surface-card px-4 py-3 sm:px-6 sm:py-4 xl:flex-row xl:items-center xl:justify-between xl:gap-6">
+      <div className="mx-auto flex w-full min-w-0 max-w-[1920px] flex-col gap-3 bg-surface-card px-4 py-3 sm:px-6 sm:py-4">
         <div className="-mx-4 flex min-w-0 flex-wrap items-center gap-2 px-4 sm:mx-0 sm:px-0">
           <button
             type="button"
@@ -542,8 +542,10 @@ export function PaymentRequestToolbar({
         </div>
 
         {/* A phone: search on its own line, its buttons on the next (Bulk Actions included - the owner's
-            mobile-first rule, 2026-11-19); one line from 640px. */}
-        <div className="flex w-full min-w-0 flex-row flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-2 xl:w-auto xl:min-w-min xl:max-w-3xl xl:flex-1">
+            mobile-first rule, 2026-11-19); one line from 640px. Always under the status tabs (TESTING
+            2026-12-29: side by side from 1280px, "Bulk Actions (2)" pushed Voided to a second line and
+            squeezed the search to 96px; the two only fit on one line from about 1630px). */}
+        <div className="flex w-full min-w-0 flex-row flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-2">
           <label htmlFor="payment-request-search" className="sr-only">
             Search by supplier, description or amount
           </label>
