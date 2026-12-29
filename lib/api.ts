@@ -937,6 +937,30 @@ export function fetchPayments(billId: string): Promise<PaymentListResponse> {
   return apiFetch(`/bills/${billId}/payments`);
 }
 
+/** A bill's payment with its files, as `POST /bills/bank-slips/` answers it. */
+export type BankSlipPayment = Omit<
+  PaymentItem,
+  "currency_code" | "note" | "xero_payment_id" | "updated_at"
+> & {
+  currency_code?: string;
+  attachments: PaymentAttachment[];
+};
+
+/** At most this many bills a `fetchBankSlips` call names (the API's limit). */
+export const BANK_SLIP_BATCH = 100;
+
+/**
+ * The bank slips of the bills on the list's screen in one read (TESTING 2026-12-29: one
+ * `GET /bills/<id>/payments` per row, then one per payment for its files): each named bill of
+ * this company with its own payments, newest first, and their files. An id that is not one of
+ * this company's bills is left out of the answer.
+ */
+export function fetchBankSlips(
+  ids: readonly string[],
+): Promise<{ bills: { bill_id: string; payments: BankSlipPayment[] }[] }> {
+  return apiFetch("/bills/bank-slips/", { method: "POST", body: JSON.stringify({ ids }) });
+}
+
 export function createPayment(billId: string, payload: PaymentCreatePayload): Promise<PaymentItem> {
   return apiFetch(`/bills/${billId}/payments`, {
     method: "POST",

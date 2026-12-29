@@ -53,6 +53,7 @@ function serve({
   route?: (path: string, init?: RequestInit) => Response | Promise<Response> | undefined;
 } = {}) {
   const billsCalls: number[] = [];
+  const bankSlipCalls: string[][] = [];
   fetchMock.mockImplementation(async (input, init) => {
     const url = new URL(String(input));
     const path = url.pathname;
@@ -63,6 +64,11 @@ function serve({
     if (path.endsWith("/auth/xero-status")) return answer(200, { connected: true });
     if (path.endsWith("/profile/me")) return answer(200, { member_entity_ids: [ENTITY_ID] });
     if (path.includes("/payments")) return answer(200, { paid_total: "0.00", payments: [] });
+    if (path.endsWith("/bills/bank-slips/")) {
+      const ids = (JSON.parse(String(init?.body ?? "{}")) as { ids: string[] }).ids;
+      bankSlipCalls.push(ids);
+      return answer(200, { bills: ids.map((id) => ({ bill_id: id, payments: [] })) });
+    }
     if (path.endsWith("/bills/")) {
       const page = Number(url.searchParams.get("page") ?? "1");
       billsCalls.push(page);
@@ -71,7 +77,7 @@ function serve({
     }
     return answer(200, {});
   });
-  return { billsCalls };
+  return { billsCalls, bankSlipCalls };
 }
 
 const show = (easyView = false) =>
@@ -141,24 +147,17 @@ describe("walking the list", () => {
     expect(billsCalls).not.toContain(3);
   });
 
-  // CHARACTERISATION, and a finding worth acting on separately.
-  //
-  // The whole walk runs TWICE on every load of this screen. `loadBills` lists `entityCurrency`
-  // among its dependencies, and `useEntityCurrency()` reports "" on the first render and the
-  // real code once its own read resolves - so the callback is rebuilt, the effect re-runs, and
-  // every page is fetched again. The currency is used only to FORMAT the amounts; it does not
-  // change which rows the server would send.
-  //
-  // Cost: 2N requests instead of N for a list of N hundred-row pages, on every visit. Pinned,
-  // not fixed - changing a dependency list is a change to the screen's behaviour, not a test.
-  it("walks the WHOLE list a second time when the currency arrives", async () => {
-    const { billsCalls } = serve({ pages: [billList(100), billList(2, {}, 101)] });
+  // The currency only formats the rows' money, so its arrival redraws the rows already read
+  // (TESTING 2026-12-29: the list was fetched again when it arrived - 2N requests a visit).
+  it("walks the list once: the currency arriving only redraws the rows", async () => {
+    const { billsCalls } = serve({
+      pages: [[billListItem({ id: "b1", contact: "One Supplier", amount_due: "6000.00" })]],
+    });
 
     show();
 
-    await loaded();
-    await waitFor(() => expect(billsCalls.filter((p) => p === 1).length).toBe(2));
-    expect(billsCalls.filter((p) => p === 2).length).toBe(2);
+    await waitFor(() => expect(table().getByText("HKD 6,000.00")).toBeInTheDocument());
+    expect(billsCalls).toEqual([1]);
   });
 });
 
@@ -280,6 +279,86 @@ describe("a list that did not load", () => {
   });
 });
 
+describe("bank slips", () => {
+  // TESTING 2026-12-29: one GET /bills/<id>/payments per row on screen, then one per payment for
+  // its files - the likely source of 24 Dec's 153-184 payments reads a minute.
+  it("are read for every row on screen in one request, not one per row", async () => {
+    const { bankSlipCalls } = serve({ pages: [billList(3)] });
+
+    show();
+
+    await loaded();
+    await waitFor(() => expect(bankSlipCalls).toHaveLength(1));
+    expect([...bankSlipCalls[0]!].sort()).toEqual(["bill-list-1", "bill-list-2", "bill-list-3"]);
+    const perBill = fetchMock.mock.calls
+      .map(([u]) => new URL(String(u)).pathname)
+      .filter((path) => path.includes("/payments"));
+    expect(perBill).toEqual([]);
+  });
+
+  it("count a bill's files across its payments", async () => {
+    serve({
+      pages: [[billListItem({ id: "b1", contact: "One Supplier", status: "partially_paid" })]],
+      route: (path) =>
+        path.endsWith("/bills/bank-slips/")
+          ? answer(200, {
+              bills: [
+                {
+                  bill_id: "b1",
+                  payments: [
+                    payment("pay-2", [slip("att-2", "second.pdf"), slip("att-3", "third.pdf")]),
+                    payment("pay-1", [slip("att-1", "first.pdf")]),
+                  ],
+                },
+              ],
+            })
+          : undefined,
+    });
+
+    show();
+
+    expect(
+      await table().findByRole("button", { name: /View bank slip — 3 files uploaded/ }),
+    ).toBeInTheDocument();
+  });
+});
+
+function slip(id: string, name: string) {
+  return {
+    id,
+    attachment_role: "bank_slip",
+    sort_order: 0,
+    note: "",
+    created_at: "2026-10-12T02:00:00Z",
+    attachment: {
+      id: `f-${id}`,
+      original_name: name,
+      mime_type: "application/pdf",
+      file_size: 10,
+      file_extension: "pdf",
+      storage_provider: "s3",
+      created_at: "2026-10-12T02:00:00Z",
+      download_url: "",
+    },
+  };
+}
+
+function payment(id: string, attachments: unknown[]) {
+  return {
+    id,
+    bill_id: "b1",
+    payment_date: "2026-10-12",
+    payment_status: "completed",
+    amount: "1.00",
+    payment_method: "",
+    reference_no: "",
+    created_by: null,
+    created_by_name: "",
+    created_at: "2026-10-12T02:00:00Z",
+    attachments,
+  };
+}
+
 describe("bank slip counts that did not load", () => {
   it("say so instead of offering an upload, and load again when asked", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -290,40 +369,10 @@ describe("bank slip counts that did not load", () => {
         const path = url.pathname;
         if (path.endsWith("/auth/entitlements")) return answer(200, { billing_enabled: true });
         if (path.endsWith("/auth/entity-currency")) return answer(200, { currency_code: "HKD" });
-        if (path.endsWith("/attachments")) {
-          return answer(200, [
-            {
-              id: "att-1",
-              attachment_role: "bank_slip",
-              sort_order: 0,
-              note: "",
-              created_at: "2026-10-12T02:00:00Z",
-              attachment: {
-                id: "f-1",
-                original_name: "slip.pdf",
-                mime_type: "application/pdf",
-                file_size: 10,
-                file_extension: "pdf",
-                storage_provider: "s3",
-                created_at: "2026-10-12T02:00:00Z",
-                download_url: "",
-              },
-            },
-          ]);
-        }
-        if (path.endsWith("/payments")) {
+        if (path.endsWith("/bills/bank-slips/")) {
           if (!paymentsUp) return answer(500, { detail: "boom" });
           return answer(200, {
-            paid_total: "0.00",
-            payments: [
-              {
-                id: "pay-1",
-                bill_id: "b1",
-                payment_status: "completed",
-                amount: "1.00",
-                currency_code: "HKD",
-              },
-            ],
+            bills: [{ bill_id: "b1", payments: [payment("pay-1", [slip("att-1", "slip.pdf")])] }],
           });
         }
         if (path.endsWith("/bills/")) {

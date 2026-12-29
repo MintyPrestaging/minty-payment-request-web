@@ -39,7 +39,7 @@ import { useEntityCurrency } from "@/lib/entityCurrency";
 import { isHeic } from "@minty/shared/heic";
 import { formatAmount, formatMoney, parseAmount } from "@minty/shared/money";
 import { PublishingOverlay } from "@minty/shared/ui";
-import { fetchBillBankSlipEnrichment, type BankSlipEnrichment } from "@/lib/bankSlipEnrichment";
+import { fetchBankSlipEnrichments, type BankSlipEnrichment } from "@/lib/bankSlipEnrichment";
 import {
   BILLING_TIME_ZONE,
   formatIsoDateForDisplay,
@@ -65,8 +65,6 @@ const FETCH_PAGE_SIZE = 100;
 const MAX_FETCHED_ROWS = 2000;
 /** How often the list is read again while a background publish runs. */
 const PUBLISH_POLL_MS = 5000;
-/** Bank-slip enrichment requests issued in parallel. */
-const ENRICH_BATCH = 5;
 
 /** A date-only API value (`invoice_date`) — no instant, so no timezone to apply. */
 const PLAIN_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -198,7 +196,6 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
   const [endDate, setEndDate] = useState("");
   const [xeroStatus, setXeroStatus] = useState("");
   const [rawBills, setRawBills] = useState<BillListItem[]>([]);
-  const [bills, setBills] = useState<PaymentRequestRow[]>([]);
   const [loading, setLoading] = useState(true);
   /** Blocking load failure — replaces the table with a retry prompt. Action
    *  failures (delete/publish) surface as toasts instead. */
@@ -247,6 +244,12 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
   const retryBankSlips = useCallback(() => setEnrichEpoch((e) => e + 1), []);
 
   const statusFilterKey = statusFilters.join("|");
+
+  /** The rows as drawn: the bills read, their money in the company's currency once it is known. */
+  const bills = useMemo(
+    () => rawBills.map((b) => mapBillToRow(b, entityCurrency)),
+    [rawBills, entityCurrency],
+  );
 
   /** Bank-slip counts merged onto the rows, so every consumer sees enriched data. */
   const enrichedBills = useMemo(
@@ -506,7 +509,6 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
           // Commit progressively so the first page paints without waiting on the rest.
           if (!quiet) {
             setRawBills([...all]);
-            setBills(all.map((b) => mapBillToRow(b, entityCurrency)));
             if (pageNum === 1) setLoading(false);
           }
 
@@ -522,7 +524,6 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
 
         if (seq !== loadSeqRef.current) return;
         setRawBills(all);
-        setBills(all.map((b) => mapBillToRow(b, entityCurrency)));
         setDatasetTruncated(truncated);
         setDatasetComplete(true);
       } catch (err) {
@@ -541,7 +542,9 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
       // No date deps: the range is applied client-side, so changing it filters the rows
       // already in memory instead of refetching the whole list.
     },
-    [statusFilters, minAmount, maxAmount, entityCurrency],
+    // No currency dep: it only formats the rows' money (`bills` below), so its arrival redraws
+    // the rows read instead of reading the whole list again (TESTING 2026-12-29).
+    [statusFilters, minAmount, maxAmount],
   );
 
   const loadBills = useCallback(() => readBills(false), [readBills]);
@@ -577,9 +580,10 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
   const enrichSeqRef = useRef(0);
 
   /**
-   * Bank-slip counts cost one request per bill, so only the visible page is
-   * enriched. Results are cached by bill id, making a revisit free; `enrichEpoch`
-   * is what forces a refetch after a mutation.
+   * Bank-slip counts for the visible page only, in one request for all its rows
+   * (`fetchBankSlipEnrichments`; TESTING 2026-12-29: it was one per row, then one per payment).
+   * Results are cached by bill id, making a revisit free; `enrichEpoch` is what forces a refetch
+   * after a mutation.
    */
   useEffect(() => {
     const pending = enrichTargetsRef.current.filter(
@@ -590,28 +594,23 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
     let cancelled = false;
 
     (async () => {
-      for (let i = 0; i < pending.length; i += ENRICH_BATCH) {
-        const batch = pending.slice(i, i + ENRICH_BATCH);
-        const chunk = await Promise.all(
-          batch.map(async (r) => ({
-            id: r.id,
-            value: await fetchBillBankSlipEnrichment(r.id, {
-              contactTitle: r.contactTitle,
-              submittedDate: r.submittedDate,
-              invoiceDate: r.invoiceDate,
-              paidDate: r.paidDate,
-              unpaidAmount: r.unpaidAmount,
-              currencyCode: r.currencyCode,
-            }),
-          })),
-        );
-        if (cancelled || seq !== enrichSeqRef.current) return;
-        setEnrichmentById((prev) => {
-          const next = new Map(prev);
-          for (const { id, value } of chunk) next.set(id, { epoch: enrichEpoch, value });
-          return next;
-        });
-      }
+      const found = await fetchBankSlipEnrichments(
+        pending.map((r) => ({
+          id: r.id,
+          contactTitle: r.contactTitle,
+          submittedDate: r.submittedDate,
+          invoiceDate: r.invoiceDate,
+          paidDate: r.paidDate,
+          unpaidAmount: r.unpaidAmount,
+          currencyCode: r.currencyCode,
+        })),
+      );
+      if (cancelled || seq !== enrichSeqRef.current) return;
+      setEnrichmentById((prev) => {
+        const next = new Map(prev);
+        for (const [id, value] of found) next.set(id, { epoch: enrichEpoch, value });
+        return next;
+      });
     })();
 
     return () => {
@@ -628,7 +627,6 @@ export function PaymentRequestView({ easyView }: PaymentRequestViewProps) {
   const removeBillsLocally = useCallback((ids: string[]) => {
     const idSet = new Set(ids);
     setRawBills((prev) => prev.filter((b) => !idSet.has(b.id)));
-    setBills((prev) => prev.filter((r) => !idSet.has(r.id)));
   }, []);
 
   const easyViewPaySource = useMemo(() => {

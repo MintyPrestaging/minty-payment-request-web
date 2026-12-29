@@ -1,4 +1,11 @@
-import { fetchPayments, listPaymentAttachments, type PaymentItem } from "./api";
+import {
+  BANK_SLIP_BATCH,
+  fetchBankSlips,
+  listPaymentAttachments,
+  type BankSlipPayment,
+  type PaymentAttachment,
+  type PaymentItem,
+} from "./api";
 import { currencyLabelForCode } from "./currencyDisplay";
 import { isHeic } from "@minty/shared/heic";
 import { formatMoney } from "@minty/shared/money";
@@ -71,7 +78,9 @@ function paymentToDetailsBase(
     unpaidAmount: string;
     currencyCode?: string;
   },
-  payment: PaymentItem,
+  payment: Pick<PaymentItem, "created_by" | "created_at" | "amount" | "payment_date"> & {
+    currency_code?: string;
+  },
 ): Omit<BankSlipDetails, "files"> {
   return {
     createdBy: payment.created_by?.trim() ? payment.created_by : "—",
@@ -102,22 +111,22 @@ export type BankSlipRowLabels = {
 };
 
 /**
- *   Uses an existing payment list (e.g. from `GET /bills/{id}/payments`) and loads
- * `GET /bills/{id}/payments/{paymentId}/attachments` per payment — same sources as the list view bank-slip flow.
+ * A bill's bank slips from its payments and their files, already read: the files of every payment
+ * (each once), and the details of the newest payment. Nothing is fetched here.
  */
-export async function buildBankSlipDetailsFromPaymentList(
+export function bankSlipDetailsFromFiles(
   billId: string,
-  payments: PaymentItem[],
+  payments: readonly (BankSlipPayment | PaymentItem)[],
+  filesOf: (paymentId: string) => readonly PaymentAttachment[],
   row: BankSlipRowLabels,
-): Promise<{ count: number; bankSlipDetails: BankSlipDetails | null }> {
+): { count: number; bankSlipDetails: BankSlipDetails | null } {
   const forBill = payments.filter((p) => p.bill_id === billId);
   if (forBill.length === 0) return { count: 0, bankSlipDetails: null };
 
   const files: BankSlipFileEntry[] = [];
   const seenAttachmentLinkIds = new Set<string>();
   for (const p of forBill) {
-    const attachments = await listPaymentAttachments(billId, p.id);
-    for (const a of attachments) {
+    for (const a of filesOf(p.id)) {
       if (seenAttachmentLinkIds.has(a.id)) continue;
       seenAttachmentLinkIds.add(a.id);
       const uploadedAt = a.created_at?.trim() || a.attachment.created_at?.trim();
@@ -146,30 +155,60 @@ export async function buildBankSlipDetailsFromPaymentList(
 
   if (files.length === 0) return { count: 0, bankSlipDetails: null };
 
-  const primary = forBill[0];
   const bankSlipDetails: BankSlipDetails = {
-    ...paymentToDetailsBase(row, primary),
+    ...paymentToDetailsBase(row, forBill[0]!),
     files,
   };
-
   return { count: files.length, bankSlipDetails };
 }
 
 /**
- * Loads payment-attachment metadata for a bill so the table can show counts and the bank-slip details modal
- * can preview files via `fetchSource` + authenticated download.
+ * Uses an existing payment list (e.g. from `GET /bills/{id}/payments`) and loads
+ * `GET /bills/{id}/payments/{paymentId}/attachments` per payment - the payment modal's own read
+ * of one bill. The list reads every row's at once (`fetchBankSlipEnrichments`).
  */
-export async function fetchBillBankSlipEnrichment(
+export async function buildBankSlipDetailsFromPaymentList(
   billId: string,
+  payments: PaymentItem[],
   row: BankSlipRowLabels,
-): Promise<BankSlipEnrichment> {
-  try {
-    const { payments } = await fetchPayments(billId);
-    const built = await buildBankSlipDetailsFromPaymentList(billId, payments, row);
-    if (built.count === 0) return { bankslipFileCount: 0 };
-    return { bankslipFileCount: built.count, bankSlipDetails: built.bankSlipDetails! };
-  } catch (err) {
-    console.error(`Could not load the bank slips for bill ${billId}:`, err);
-    return { bankslipFileCount: 0, failed: true };
+): Promise<{ count: number; bankSlipDetails: BankSlipDetails | null }> {
+  const filesById = new Map<string, PaymentAttachment[]>();
+  for (const p of payments.filter((x) => x.bill_id === billId)) {
+    filesById.set(p.id, await listPaymentAttachments(billId, p.id));
   }
+  return bankSlipDetailsFromFiles(billId, payments, (id) => filesById.get(id) ?? [], row);
+}
+
+/**
+ * The Bank Slip column of the rows on screen: their counts and the details modal's files, in one
+ * `POST /bills/bank-slips/` per hundred rows (TESTING 2026-12-29: it was one payments read per
+ * row, then one per payment). A read that fails marks its rows `failed` - unknown, not zero, so
+ * none offers an upload; a row the answer leaves out (no longer this company's) has none.
+ */
+export async function fetchBankSlipEnrichments(
+  rows: readonly ({ id: string } & BankSlipRowLabels)[],
+): Promise<Map<string, BankSlipEnrichment>> {
+  const out = new Map<string, BankSlipEnrichment>();
+  for (let i = 0; i < rows.length; i += BANK_SLIP_BATCH) {
+    const batch = rows.slice(i, i + BANK_SLIP_BATCH);
+    try {
+      const { bills } = await fetchBankSlips(batch.map((r) => r.id));
+      const byBill = new Map(bills.map((b) => [b.bill_id, b.payments]));
+      for (const r of batch) {
+        const payments = byBill.get(r.id) ?? [];
+        const files = new Map(payments.map((p) => [p.id, p.attachments ?? []]));
+        const built = bankSlipDetailsFromFiles(r.id, payments, (id) => files.get(id) ?? [], r);
+        out.set(
+          r.id,
+          built.count === 0
+            ? { bankslipFileCount: 0 }
+            : { bankslipFileCount: built.count, bankSlipDetails: built.bankSlipDetails! },
+        );
+      }
+    } catch (err) {
+      console.error(`Could not load the bank slips of ${batch.length} payment request(s):`, err);
+      for (const r of batch) out.set(r.id, { bankslipFileCount: 0, failed: true });
+    }
+  }
+  return out;
 }

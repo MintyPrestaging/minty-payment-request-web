@@ -11,6 +11,7 @@ this page is what the person sees and where each piece of the screen lives.
   labels for `submitted`, `partially_paid`, `returned`, `paid`, `draft`, `void`
   (`lib/billStatusDisplay.ts`). On desktop several can be stacked; on mobile it is a
   single-select menu.
+- **What it reads (TESTING 2026-12-29):** the list once (`GET /bills/`, a hundred rows a page, walked to the end; the company's currency only formats the rows' money, so its arrival redraws them instead of reading the list again), then the Bank Slip column of the rows on screen in one `POST /bills/bank-slips/` (`lib/bankSlipEnrichment.ts` `fetchBankSlipEnrichments`: each row's own payments and their files; it was one `GET /bills/<id>/payments` per row, then one per payment for its files). Cached per bill until a change; a failed read marks its rows "didn't load" with Try again, never an Upload. The payment modal still reads its one bill's payments itself.
 - **Filters**: search (supplier, reference, description), amount range, a date range on
   invoice or due date, Xero publish state (`lib/paymentRequestSearch.ts`, sorting in
   `lib/paymentRequestRowSort.ts`). A range the wrong way round says so under its pair as it is

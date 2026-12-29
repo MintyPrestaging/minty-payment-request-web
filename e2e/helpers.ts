@@ -270,6 +270,20 @@ export async function stubApi(page: Page, stub: ApiStub = {}): Promise<void> {
     if (path.endsWith("/audit")) return answer(route, []);
     if (path.endsWith("/payments"))
       return answer(route, stub.payments ?? { paid_total: "0.00", payments: [] });
+    // the list's Bank Slip column, every row on screen in one read (TESTING 2026-12-29)
+    if (path.endsWith("/bills/bank-slips/")) {
+      const ids = (route.request().postDataJSON() as { ids: string[] }).ids;
+      const payments =
+        (stub.payments as { payments?: { bill_id: string }[] } | undefined)?.payments ?? [];
+      return answer(route, {
+        bills: ids.map((id) => ({
+          bill_id: id,
+          payments: payments
+            .filter((p) => p.bill_id === id)
+            .map((p) => ({ ...p, attachments: [] })),
+        })),
+      });
+    }
     if (path.includes("/attachments")) return answer(route, []);
     if (path.endsWith("/bills/")) {
       const pageNum = Number(url.searchParams.get("page") ?? "1");

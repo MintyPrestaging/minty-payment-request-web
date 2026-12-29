@@ -66,6 +66,31 @@ async function stubPayments(page: Page) {
       body: JSON.stringify(body),
     });
 
+  // the list's Bank Slip column: every row on screen in one read (TESTING 2026-12-29)
+  await page.route("**/api/v1/bills/bank-slips/", async (route) => {
+    if (route.request().method() === "OPTIONS")
+      return route.fulfill({ status: 204, headers: cors(route) });
+    const ids = (route.request().postDataJSON() as { ids: string[] }).ids;
+    const of = (id: string) => {
+      if (id === "bill-slip")
+        return [
+          {
+            ...payment({ id: "pay-slip", bill_id: "bill-slip", payment_status: "completed" }),
+            attachments: [link("att-slip", "paid.pdf")],
+          },
+        ];
+      if (id === "bill-up")
+        return [
+          {
+            ...payment({ id: "pay-up", bill_id: "bill-up", payment_status: "completed" }),
+            attachments: uploaded ? [link("att-up", SLIP_FILE.name)] : [],
+          },
+        ];
+      return [];
+    };
+    return json(route, { bills: ids.map((id) => ({ bill_id: id, payments: of(id) })) });
+  });
+
   await page.route("**/api/v1/bills/bill-*/payments**", async (route) => {
     const method = route.request().method();
     if (method === "OPTIONS") return route.fulfill({ status: 204, headers: cors(route) });
