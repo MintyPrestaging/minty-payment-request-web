@@ -8,7 +8,11 @@ import { describe, expect, it } from "vitest";
 
 import type { LineItem } from "@/lib/api";
 import { bill } from "@/lib/__fixtures__/bills";
-import { billToDetailedInfo, buildBillUpdatePayload } from "@/lib/paymentRequestBillMap";
+import {
+  billToDetailedInfo,
+  buildBillUpdatePayload,
+  supplierArchivedNote,
+} from "@/lib/paymentRequestBillMap";
 
 const line = (overrides: Partial<LineItem> = {}): LineItem => ({
   id: "line-1",
@@ -49,5 +53,35 @@ describe("buildBillUpdatePayload", () => {
       unit_amount: "7500.50",
       line_amount: "7500.50",
     });
+  });
+});
+
+// Tonari's "Cash Memo" (the user, 2026-12-29): a request on a supplier archived in Xero says so
+// before publish, until another supplier is picked.
+describe("supplierArchivedNote", () => {
+  const saved = bill({
+    contact: "Cash Memo",
+    xero_contact_id: "XERO-9",
+    contact_archived_in_xero: true,
+  });
+  const sentence =
+    "Cash Memo is archived in Xero. Restore it in Xero, or pick another contact, then publish again.";
+
+  it("names the supplier while it is the one saved", () => {
+    expect(supplierArchivedNote(saved, { contact: "Cash Memo", xero_contact_id: "XERO-9" })).toBe(
+      sentence,
+    );
+  });
+
+  it("says nothing once another supplier is picked, or when the API doesn't mark it", () => {
+    expect(
+      supplierArchivedNote(saved, { contact: "Taxi Co", xero_contact_id: "XERO-2" }),
+    ).toBeNull();
+    expect(
+      supplierArchivedNote(
+        { ...saved, contact_archived_in_xero: false },
+        { contact: "Cash Memo", xero_contact_id: "XERO-9" },
+      ),
+    ).toBeNull();
   });
 });

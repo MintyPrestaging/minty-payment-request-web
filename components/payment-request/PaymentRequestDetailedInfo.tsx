@@ -603,10 +603,17 @@ export function PaymentRequestDetailedInfo({
                   ) : null}
                 </>
               ) : (
-                <PaymentRequestReadOnlySelectShell
-                  value={contact}
-                  highlightError={!!contactError}
-                />
+                <>
+                  <PaymentRequestReadOnlySelectShell
+                    value={contact}
+                    highlightError={!!contactError}
+                  />
+                  {contactError ? (
+                    <p id={idContactError} className="mt-1 text-xs text-status-danger-ink">
+                      {contactError}
+                    </p>
+                  ) : null}
+                </>
               )}
             </div>
             {contactHeaderEnd ? <div className="shrink-0">{contactHeaderEnd}</div> : null}

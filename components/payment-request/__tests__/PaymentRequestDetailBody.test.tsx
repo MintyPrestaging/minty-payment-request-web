@@ -635,6 +635,45 @@ describe("an archived supplier at publish", () => {
   });
 });
 
+// Tonari's "Cash Memo" (the user, 2026-12-29): a request on a supplier archived in Xero says so on
+// the page before publish (the publish's dialog stays as the backstop); not on a published one.
+describe("a supplier archived in Xero", () => {
+  const sentence =
+    "Young Bros Transport is archived in Xero. Restore it in Xero, or pick another contact, then publish again.";
+
+  it("is said under the supplier before publish", async () => {
+    serve({
+      detail: bill({
+        id: BILL_ID,
+        status: "submitted",
+        published: "draft",
+        reference: "PR-0001",
+        contact_archived_in_xero: true,
+        attachments: [billAttachment()],
+      }),
+    });
+    show();
+    await loaded();
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+  });
+
+  it("is not said on a published request", async () => {
+    serve({
+      detail: bill({
+        id: BILL_ID,
+        status: "submitted",
+        published: "published",
+        reference: "PR-0001",
+        contact_archived_in_xero: true,
+        attachments: [billAttachment()],
+      }),
+    });
+    show();
+    await loaded();
+    expect(screen.queryByText(sentence)).toBeNull();
+  });
+});
+
 // A bill Xero refused after it was in Xero (paid or deleted there) reads `published: "failed"`; the
 // API's `in_xero` says it has an invoice there, so the menu offers Republish (2026-12-25).
 describe("Publish or Republish on the bill's menu", () => {

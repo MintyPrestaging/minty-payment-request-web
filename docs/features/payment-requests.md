@@ -417,7 +417,12 @@ with nothing sent, read by `contactArchivedOf`; the request's page (`PaymentRequ
 Easy view's `EasyViewDraftDetailBody`) shows the sentence in a one-button dialog
 (`ContactArchivedDialog`, "Not published", OK; minty-web's `ConfirmDialog`) instead of a toast -
 "Kee Wah is archived in Xero, so this wasn't published. Restore it in Xero, or pick another
-contact, then publish again." Another refusal - another active supplier has the Minty-archived
+contact, then publish again." **Before that, the page says it** (Tonari's "Cash Memo", the user
+2026-12-29): while the bill's read has `contact_archived_in_xero` and the supplier is still the saved
+one, the Supplier field is red-edged with "<Name> is archived in Xero. Restore it in Xero, or pick
+another contact, then publish again." (`supplierArchivedNote` in `lib/paymentRequestBillMap.ts`) on
+the request's page (view, unless published, and Edit) and in Easy view (draft, Edit, and the paid or
+returned panel); picking another supplier clears it. Another refusal - another active supplier has the Minty-archived
 one's name - is a 409 with the API's sentence, shown as the usual error toast. **Paid or deleted in
 Xero** (2026-12-24, the bill page only - the list and Bulk Actions show the API's sentence as before):
 a republish the API refuses with 409 `code` `xero_deleted` or `xero_paid` (`xeroRefusalOf`) opens

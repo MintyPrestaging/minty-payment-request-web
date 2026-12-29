@@ -549,6 +549,9 @@ export type BillListItem = {
 
 export type BillDetail = BillListItem & {
   xero_contact_id: string;
+  /** Its supplier is archived in Xero (the Xero copy reads ARCHIVED): change it before publish (the
+   * user, 2026-12-29). An older API omits it. */
+  contact_archived_in_xero?: boolean;
   updated_at: string;
   attachments: BillAttachment[];
   line_items: LineItem[];

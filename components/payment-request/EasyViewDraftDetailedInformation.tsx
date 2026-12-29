@@ -169,11 +169,14 @@ export function EasyViewDraftDetailedInformation({
   editDisabled = false,
   readOnly = false,
   readOnlyFooter,
+  contactNote = null,
 }: {
   data: PaymentRequestDetailedInfoData;
   actions?: EasyViewDraftDetailActions;
   onEdit?: () => void;
   editDisabled?: boolean;
+  /** Under the supplier: it is archived in Xero, change it before publish (the user, 2026-12-29). */
+  contactNote?: string | null;
   /** Paid / voided / returned: same horizontal layout, no edit and no actions row. */
   readOnly?: boolean;
   /** Paid / returned: void + publish bar inside the same shell as the detail page. */
@@ -250,7 +253,10 @@ export function EasyViewDraftDetailedInformation({
             <div className={paymentRequestDetailFieldLabelClass}>
               Supplier<span className="text-status-danger-ink"> *</span>
             </div>
-            <PaymentRequestReadOnlySelectShell value={contact} />
+            <PaymentRequestReadOnlySelectShell value={contact} highlightError={!!contactNote} />
+            {contactNote ? (
+              <p className="mt-1 text-xs text-status-danger-ink">{contactNote}</p>
+            ) : null}
           </div>
           <div className="min-w-0 lg:col-span-1">
             <div className={paymentRequestDetailFieldLabelClass}>Description</div>

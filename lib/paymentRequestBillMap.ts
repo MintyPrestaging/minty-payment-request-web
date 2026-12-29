@@ -45,6 +45,23 @@ export function supplierNeedsPick(
   );
 }
 
+/**
+ * The sentence under the supplier while the request is still on one archived in Xero (Tonari's
+ * "Cash Memo", the user 2026-12-29): the API marks it (`contact_archived_in_xero`); picking another
+ * supplier clears it. Null when there is nothing to say. Its publish would be refused (`contact_archived`).
+ */
+export function supplierArchivedNote(
+  bill: Pick<BillDetail, "contact" | "xero_contact_id" | "contact_archived_in_xero">,
+  draft: Pick<PaymentRequestDetailedInfoData, "contact" | "xero_contact_id">,
+): string | null {
+  if (!bill.contact_archived_in_xero) return null;
+  const same =
+    draft.contact.trim() === (bill.contact ?? "").trim() &&
+    (draft.xero_contact_id ?? "") === (bill.xero_contact_id ?? "");
+  if (!same) return null;
+  return `${bill.contact} is archived in Xero. Restore it in Xero, or pick another contact, then publish again.`;
+}
+
 /** "429 - General Expenses" -> code and name (a bare code is both). */
 export function parseAccountField(raw: string): { account_code: string; account_name: string } {
   const s = raw.trim();

@@ -48,6 +48,7 @@ import {
   billToDetailedInfo,
   buildBillUpdatePayload,
   PICK_SUPPLIER_MESSAGE,
+  supplierArchivedNote,
   supplierNeedsPick,
 } from "@/lib/paymentRequestBillMap";
 import { formatIsoDateForDisplay } from "@/lib/dateDisplayFormat";
@@ -1653,7 +1654,13 @@ export function PaymentRequestDetailBody({ onBillUpdated }: PaymentRequestDetail
               invoiceDateError={submitAttemptFieldErrors?.invoiceDate ?? null}
               dueDateError={submitAttemptFieldErrors?.dueDate ?? null}
               amountError={submitAttemptFieldErrors?.amount ?? null}
-              contactError={submitAttemptFieldErrors?.contact ?? null}
+              contactError={
+                submitAttemptFieldErrors?.contact ??
+                // a supplier archived in Xero, said before publish (the user, 2026-12-29)
+                (bill && (isEditing || bill.published !== "published")
+                  ? supplierArchivedNote(bill, formData)
+                  : null)
+              }
               accountOptions={accountOptions}
               entityBillContacts={entityBillContacts}
               onRefetchEntityBillContacts={refetchEntityBillContacts}

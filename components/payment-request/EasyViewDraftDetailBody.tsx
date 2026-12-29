@@ -28,6 +28,7 @@ import {
   billToDetailedInfo,
   buildBillUpdatePayload,
   PICK_SUPPLIER_MESSAGE,
+  supplierArchivedNote,
   supplierNeedsPick,
 } from "@/lib/paymentRequestBillMap";
 import { BillActionBar } from "./BillActionBar";
@@ -322,7 +323,11 @@ export function EasyViewDraftDetailBody({
           invoiceDateError={submitAttemptFieldErrors?.invoiceDate ?? null}
           dueDateError={submitAttemptFieldErrors?.dueDate ?? null}
           amountError={submitAttemptFieldErrors?.amount ?? null}
-          contactError={submitAttemptFieldErrors?.contact ?? null}
+          contactError={
+            submitAttemptFieldErrors?.contact ??
+            // a supplier archived in Xero, said before publish (the user, 2026-12-29)
+            supplierArchivedNote(bill, draft)
+          }
           accountOptions={accountOptions}
           entityBillContacts={entityBillContacts}
           onRefetchEntityBillContacts={refetchEntityBillContacts}
@@ -349,6 +354,7 @@ export function EasyViewDraftDetailBody({
       actions={actions}
       onEdit={handleEdit}
       editDisabled={detailDisabled}
+      contactNote={bill.published !== "published" ? supplierArchivedNote(bill, detail) : null}
     />
   );
 }
@@ -504,6 +510,11 @@ export function EasyViewReadonlyBillDetailBody({
     <EasyViewDraftDetailedInformation
       readOnly
       data={detail}
+      contactNote={
+        showPaidReturnedBar && fullBill && fullBill.published !== "published"
+          ? supplierArchivedNote(fullBill, detail)
+          : null
+      }
       readOnlyFooter={
         showPaidReturnedBar && fullBill ? (
           <>
