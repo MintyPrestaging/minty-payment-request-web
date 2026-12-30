@@ -551,7 +551,11 @@ no Publish / Republish, its rows no Xero mark (the actions header spans one colu
 panel no Xero Status (`mintyOnly` on `PaymentRequestTable` and `PaymentRequestToolbar`); the API
 refuses one anyway (422 with its sentence). For a Xero company the row mark's text is the bill's
 state, "Published to Xero" / "Not published to Xero". A new supplier toasts "Supplier added." when
-the API answers it with no `xero_org_id` (kept in Minty), "Supplier added to Xero." otherwise; an
+the API answers it with no `xero_org_id` (kept in Minty), "Supplier added to Xero." otherwise; a name
+the entity or Xero has already is never "added" (Jayden, 2026-12-23; the API's `how`): "You already
+have <name>, so I've selected it for you." (`found`), "<name> is already in Xero, so I've added it and
+selected it for you." (`xero`), "<name> is back, so I've selected it for you." (`back`) - the same
+sentences as Petty Cash (`lib/formMessages.ts`); an
 empty account says "Choose an account to continue." for every company. Its suppliers may be Minty's own, named by their row id - the picker, the bill and its edit
 take that id as they take a Xero one. Tested in
 `components/payment-request/__tests__/BillActionBarMintyOnly.test.tsx`; checked in a browser at

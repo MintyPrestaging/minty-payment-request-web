@@ -10,6 +10,9 @@ import {
   filesTooBig,
   SUPPLIER_ADDED,
   SUPPLIER_ADDED_IN_MINTY,
+  supplierBack,
+  supplierFound,
+  supplierFromXero,
 } from "@/lib/formMessages";
 
 describe("the bill forms' messages", () => {
@@ -26,6 +29,16 @@ describe("the bill forms' messages", () => {
     );
     expect(SUPPLIER_ADDED).toBe("Supplier added to Xero.");
     expect(SUPPLIER_ADDED_IN_MINTY).toBe("Supplier added.");
+    // a name the entity or Xero has already is never "added" (Jayden, 2026-12-23)
+    expect(supplierFound("Forten Limited")).toBe(
+      "You already have Forten Limited, so I've selected it for you.",
+    );
+    expect(supplierFromXero("7-ELEVEN")).toBe(
+      "7-ELEVEN is already in Xero, so I've added it and selected it for you.",
+    );
+    expect(supplierBack("Corner Bakery")).toBe(
+      "Corner Bakery is back, so I've selected it for you.",
+    );
     // asked of every company, with or without Xero
     expect(ACCOUNT_EMPTY).toBe("The account is still empty. Choose an account to continue.");
   });
@@ -37,6 +50,9 @@ describe("the bill forms' messages", () => {
       AMOUNT_TOO_LONG,
       SUPPLIER_ADDED,
       SUPPLIER_ADDED_IN_MINTY,
+      supplierFound("x"),
+      supplierFromXero("x"),
+      supplierBack("x"),
     ].join(" ");
     expect(all).not.toMatch(/error|invalid|mandatory|required field/i);
   });

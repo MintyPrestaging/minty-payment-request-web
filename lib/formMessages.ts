@@ -34,3 +34,13 @@ export function filesNotOpenable(names: string[]): string {
 export const SUPPLIER_ADDED = "Supplier added to Xero.";
 /** A new supplier of a company without Xero: kept in Minty, sent to Xero when the company connects. */
 export const SUPPLIER_ADDED_IN_MINTY = "Supplier added.";
+/**
+ * The add found what the entity or Xero has already (Jayden, 2026-12-23: the name matching stays -
+ * "_Forten Limited" is "Forten Limited" - so nothing made is never called "added"): the API's
+ * `how`. The same sentences as Petty Cash.
+ */
+export const supplierFound = (name: string) =>
+  `You already have ${name}, so I've selected it for you.`;
+export const supplierFromXero = (name: string) =>
+  `${name} is already in Xero, so I've added it and selected it for you.`;
+export const supplierBack = (name: string) => `${name} is back, so I've selected it for you.`;

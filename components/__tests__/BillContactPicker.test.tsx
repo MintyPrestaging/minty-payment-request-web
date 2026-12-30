@@ -337,3 +337,51 @@ describe("the picker tells the person they can type to add (owner, 2026-11-12)",
     expect(within(screen.getByRole("listbox")).getByText(NOTE)).toBeInTheDocument();
   });
 });
+
+describe("adding a supplier says what happened (Jayden, 2026-12-23: matching stays, the popup changes)", () => {
+  async function add(typed: string, created: ReturnType<typeof entityBillContact>) {
+    fetchMock.mockResolvedValueOnce(answer(201, created));
+    show({ contactName: typed });
+    await userEvent.click(field());
+    await userEvent.click(screen.getByRole("option", { name: /as a new supplier/ }));
+  }
+
+  it("a name the entity has already is selected and named, never 'added'", async () => {
+    await add(
+      "_Forten Limited",
+      entityBillContact({ xero_contact_id: "XERO-FL", name: "Forten Limited", how: "found" }),
+    );
+    expect(
+      await screen.findByText("You already have Forten Limited, so I've selected it for you."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Supplier added/)).not.toBeInTheDocument();
+    expect(onChange).toHaveBeenCalledWith({
+      xero_contact_id: "XERO-FL",
+      contact: "Forten Limited",
+    });
+  });
+
+  it("Xero's contact of the name is linked under Xero's name", async () => {
+    await add(
+      "7 Eleven",
+      entityBillContact({ xero_contact_id: "XERO-7", name: "7-ELEVEN", how: "xero" }),
+    );
+    expect(
+      await screen.findByText(
+        "7-ELEVEN is already in Xero, so I've added it and selected it for you.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("a deleted supplier added again is back", async () => {
+    await add("Corner Bakery", entityBillContact({ name: "Corner Bakery", how: "back" }));
+    expect(
+      await screen.findByText("Corner Bakery is back, so I've selected it for you."),
+    ).toBeInTheDocument();
+  });
+
+  it("a new one keeps the added message, with or without Xero", async () => {
+    await add("Kee Wah", entityBillContact({ name: "Kee Wah", how: "made" }));
+    expect(await screen.findByText("Supplier added to Xero.")).toBeInTheDocument();
+  });
+});

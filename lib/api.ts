@@ -1086,6 +1086,9 @@ export type EntityBillContact = {
   xero_org_id: string | null;
   name: string;
   category: string | null;
+  /** The add's answer only: what it did (Jayden, 2026-12-23) - a new supplier, one the entity has,
+   * Xero's contact of the name linked, or a deleted one brought back. */
+  how?: "made" | "found" | "xero" | "back" | null;
 };
 
 /** Collapse duplicate API rows that share the same Xero ContactID (trim, case-insensitive).   */
